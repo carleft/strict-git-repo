@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# GitHub Flow: no direct pushes to main. Tags are release-only.
+set -euo pipefail
+
+release="${RELEASE_COMMIT:-0}"
+
+while read -r local_ref _local_sha remote_ref remote_sha; do
+  [[ -n "${remote_ref:-}" ]] || continue
+
+  if [[ "$remote_ref" == "refs/heads/main" && "$release" != "1" ]]; then
+    if [[ "$remote_sha" =~ ^0+$ ]]; then
+      continue
+    fi
+    echo "pre-push: direct pushes to main are blocked. Open a pull request." >&2
+    exit 1
+  fi
+
+  if [[ "$remote_ref" == refs/tags/* && "$release" != "1" ]]; then
+    echo "pre-push: pushing tag ${remote_ref#refs/tags/} is release-only. Run: scripts/release.sh" >&2
+    exit 1
+  fi
+done

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# VERSION changes are release-only; the release script sets RELEASE_COMMIT=1.
+set -euo pipefail
+
+if [[ "${RELEASE_COMMIT:-0}" == "1" ]]; then
+  exit 0
+fi
+
+staged="$(git show :VERSION 2>/dev/null | tr -d '[:space:]' || true)"
+head="$(git show HEAD:VERSION 2>/dev/null | tr -d '[:space:]' || true)"
+
+if [[ -n "$head" && -n "$staged" && "$staged" != "$head" ]]; then
+  echo "pre-commit: VERSION changed ($head -> $staged)" >&2
+  echo "pre-commit: versions are release-only. Run: scripts/release.sh [patch|minor|major]" >&2
+  exit 1
+fi

@@ -1,0 +1,94 @@
+name: guard
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  pull-request:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: PR title follows Conventional Commits
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$TITLE" =~ ^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-zA-Z0-9._/-]+\))?!?:\ .+ ]]; then
+            echo "PR title must follow Conventional Commits; it becomes the squash commit." >&2
+            exit 1
+          fi
+      - name: VERSION changes require the release label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.base_ref }}
+          PR: ${{ github.event.number }}
+        run: |
+          set -euo pipefail
+          git fetch origin "$BASE" --quiet
+          old="$(git show "origin/$BASE:VERSION" | tr -d '[:space:]')"
+          new="$(tr -d '[:space:]' < VERSION)"
+          if [[ "$old" == "$new" ]]; then
+            echo "no version change"
+            exit 0
+          fi
+          labels="$(gh pr view "$PR" --json labels --jq '.labels[].name')"
+          if ! grep -qx "release" <<<"$labels"; then
+            echo "VERSION changed without the 'release' label" >&2
+            exit 1
+          fi
+
+  version:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/main')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: VERSION is valid semver
+        run: |
+          set -euo pipefail
+          v="$(tr -d '[:space:]' < VERSION)"
+          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "VERSION is not x.y.z: $v" >&2
+            exit 1
+          fi
+
+  tag:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Tag matches VERSION and lands on main
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "tag $tag is not vMAJOR.MINOR.PATCH" >&2
+            exit 1
+          fi
+          if [[ "$(git cat-file -t "refs/tags/$tag")" != "tag" ]]; then
+            echo "tag $tag is not annotated" >&2
+            exit 1
+          fi
+          expected="${tag#v}"
+          actual="$(tr -d '[:space:]' < VERSION)"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "tag $tag does not match VERSION $actual" >&2
+            exit 1
+          fi
+          git fetch origin main --quiet
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "tag $tag does not point to a commit on main" >&2
+            exit 1
+          fi

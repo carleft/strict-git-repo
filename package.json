@@ -1,0 +1,30 @@
+{
+  "name": "strict-git-repo",
+  "version": "0.1.0",
+  "description": "Scaffold an empty Git repository with strict version management: GitHub Flow, Conventional Commits, release-only version bumps and tags.",
+  "type": "module",
+  "bin": {
+    "strict-git-repo": "skills/strict-git-repo/bin/strict-git-repo.mjs"
+  },
+  "files": [
+    "skills/strict-git-repo",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "git",
+    "scaffold",
+    "semver",
+    "conventional-commits",
+    "github-flow",
+    "release"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/carleft/strict-git-repo.git"
+  }
+}
