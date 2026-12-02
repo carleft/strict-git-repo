@@ -14,3 +14,22 @@ if [[ -n "$head" && -n "$staged" && "$staged" != "$head" ]]; then
   echo "pre-commit: versions are release-only. Run: scripts/release.sh [patch|minor|major]" >&2
   exit 1
 fi
+
+read_json_version() {
+  node -e '
+    let s = "";
+    process.stdin.on("data", (d) => (s += d));
+    process.stdin.on("end", () => {
+      try { process.stdout.write(JSON.parse(s).version ?? ""); } catch {}
+    });
+  '
+}
+
+pkg_staged="$(git show :package.json 2>/dev/null | read_json_version || true)"
+pkg_head="$(git show HEAD:package.json 2>/dev/null | read_json_version || true)"
+
+if [[ -n "$pkg_head" && -n "$pkg_staged" && "$pkg_staged" != "$pkg_head" ]]; then
+  echo "pre-commit: package.json version changed ($pkg_head -> $pkg_staged)" >&2
+  echo "pre-commit: versions are release-only. Run: scripts/release.sh [patch|minor|major]" >&2
+  exit 1
+fi

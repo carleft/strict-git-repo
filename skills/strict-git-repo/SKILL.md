@@ -34,12 +34,12 @@ Replace `<skill-dir>` with the absolute path of the directory containing this `S
 
 - `git init -b main`
 - `VERSION` (starts at `0.0.0`, meaning unreleased)
-- `GIT_RULES.md`: the Git, commit, and release rules
+- `GIT_RULES.md`: the Git, commit, and release rules; direct pushes to `main` are allowed
 - `AGENTS.md`: references `GIT_RULES.md` and leaves a section for project-specific rules
-- `.githooks/pre-commit`: rejects `VERSION` changes outside a release
+- `.githooks/pre-commit`: rejects `VERSION` and `package.json` version changes outside a release
 - `.githooks/commit-msg`: enforces Conventional Commits
-- `.githooks/pre-push`: blocks direct pushes to `main` and manual tag pushes
-- `scripts/release.sh`: the only path that bumps `VERSION` and creates a tag
+- `.githooks/pre-push`: blocks manual tag pushes
+- `scripts/release.sh`: the only path that bumps `VERSION`, syncs `package.json` when present, and creates a tag
 - `.github/workflows/guard.yml`: validates PR titles, release labels, and tags
 - `README.md`, `CHANGELOG.md`
 

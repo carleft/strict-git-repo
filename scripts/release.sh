@@ -41,6 +41,30 @@ fi
 
 printf '%s\n' "$new" > VERSION
 
+# Keep Node metadata in sync when this is a Node project.
+extra_files=""
+if [[ -f package.json ]]; then
+  node -e '
+    const fs = require("fs");
+    const data = JSON.parse(fs.readFileSync("package.json", "utf8"));
+    if ("version" in data) {
+      data.version = process.argv[1];
+      fs.writeFileSync("package.json", JSON.stringify(data, null, 2) + "\n");
+    }
+  ' "$new"
+  extra_files="package.json"
+  if [[ -f package-lock.json ]]; then
+    node -e '
+      const fs = require("fs");
+      const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+      lock.version = process.argv[1];
+      if (lock.packages && lock.packages[""]) lock.packages[""].version = process.argv[1];
+      fs.writeFileSync("package-lock.json", JSON.stringify(lock, null, 2) + "\n");
+    ' "$new"
+    extra_files="$extra_files package-lock.json"
+  fi
+fi
+
 if [[ -f CHANGELOG.md ]]; then
   tmp="$(mktemp)"
   awk -v ver="$new" -v day="$(date -u +%Y-%m-%d)" -v notes="$notes" '
@@ -53,9 +77,9 @@ if [[ -f CHANGELOG.md ]]; then
     }
   ' CHANGELOG.md > "$tmp"
   mv "$tmp" CHANGELOG.md
-  git add VERSION CHANGELOG.md
+  git add VERSION CHANGELOG.md $extra_files
 else
-  git add VERSION
+  git add VERSION $extra_files
 fi
 
 RELEASE_COMMIT=1 git commit -m "chore(release): v$new"

@@ -12,6 +12,26 @@ permissions:
   pull-requests: read
 
 jobs:
+  version-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: VERSION is semver and matches package.json when present
+        run: |
+          set -euo pipefail
+          v="$(tr -d '[:space:]' < VERSION)"
+          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "VERSION is not x.y.z: $v" >&2
+            exit 1
+          fi
+          if [[ -f package.json ]]; then
+            p="$(node -p 'require("./package.json").version')"
+            if [[ "$p" != "$v" ]]; then
+              echo "VERSION $v != package.json $p" >&2
+              exit 1
+            fi
+          fi
+
   pull-request:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -45,20 +65,6 @@ jobs:
           labels="$(gh pr view "$PR" --json labels --jq '.labels[].name')"
           if ! grep -qx "release" <<<"$labels"; then
             echo "VERSION changed without the 'release' label" >&2
-            exit 1
-          fi
-
-  version:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/main')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: VERSION is valid semver
-        run: |
-          set -euo pipefail
-          v="$(tr -d '[:space:]' < VERSION)"
-          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "VERSION is not x.y.z: $v" >&2
             exit 1
           fi
 

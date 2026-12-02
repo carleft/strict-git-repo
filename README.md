@@ -4,8 +4,9 @@ Scaffold an empty Git repository with strict version management.
 
 One command creates a repo that is ready for AI-assisted iteration:
 
-- GitHub Flow: short-lived branches, pull requests, squash merge, `main` always deployable
+- `main` is always deployable: commit straight to it, or use short-lived branches and squash merges for larger changes
 - `VERSION` as the single source of truth, language-agnostic
+- Node projects stay in sync: `package.json` and `package-lock.json` are updated to match `VERSION` on release
 - Conventional Commits enforced by a local hook
 - Release-only version bumps and tags, enforced by hooks and CI
 - `GIT_RULES.md` for the Git rules, referenced from `AGENTS.md` so project-specific agent rules stay separate
@@ -54,7 +55,7 @@ First release:
 scripts/release.sh minor "first release"   # -> v0.1.0
 ```
 
-The release script refuses to run off `main`, on a dirty tree, out of sync with `origin/main`, or when the tag already exists. It updates `VERSION` and `CHANGELOG.md`, commits `chore(release): vX.Y.Z`, creates an annotated tag, and pushes when an `origin` remote exists.
+The release script refuses to run off `main`, on a dirty tree, out of sync with `origin/main`, or when the tag already exists. It updates `VERSION` and `CHANGELOG.md`, commits `chore(release): vX.Y.Z`, creates an annotated tag, and pushes when an `origin` remote exists. In a Node project it also updates `package.json` and `package-lock.json`.
 
 ## Requirements
 
