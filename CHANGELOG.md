@@ -2,6 +2,10 @@
 
 <!-- releases -->
 
+## v0.2.0 - 2026-12-03
+
+Enforce release-only version changes in CI, support releases on a protected main, and add a test suite.
+
 ## v0.1.1 - 2026-12-02
 
 Node version sync and direct main pushes
