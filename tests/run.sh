@@ -350,6 +350,24 @@ while IFS= read -r line; do
 done < skills/strict-git-repo/templates/gitignore
 if [[ "$missing" -eq 0 ]]; then ok "root .gitignore covers the template entries"; else bad "root .gitignore drops template entries"; fi
 
+# ---------------------------------------------------------------- README version pins
+# On a release tag, every version this project pins in a README install example
+# must be the released one. release.sh never edits the READMEs, so a pin left
+# behind ships a stale install command.
+if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+  released="${GITHUB_REF#refs/tags/v}"
+  for f in README.md README.zh-CN.md; do
+    [[ -f "$f" ]] || continue
+    stale="$(grep -oE 'strict-git-repo[@#]v?[0-9]+\.[0-9]+\.[0-9]+' "$f" \
+      | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sort -u | grep -vxF "$released" || true)"
+    if [[ -z "$stale" ]]; then
+      ok "$f pins v$released"
+    else
+      bad "$f pins $(tr '\n' ' ' <<<"$stale")but the tag is v$released"
+    fi
+  done
+fi
+
 # ---------------------------------------------------------------- syntax
 if grep -q 'version_gt()' .github/workflows/guard.yml; then
   bad "guard still defines version_gt inline"
