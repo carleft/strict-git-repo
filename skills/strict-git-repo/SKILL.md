@@ -25,7 +25,7 @@ node "<skill-dir>/bin/strict-git-repo.mjs" init
 Or let the tool create the directory:
 
 ```bash
-node "<skill-dir>/bin/strict-git-repo.mjs" init <dir> [--initial-version x.y.z]
+node "<skill-dir>/bin/strict-git-repo.mjs" init <dir>
 ```
 
 Replace `<skill-dir>` with the absolute path of the directory containing this `SKILL.md`.

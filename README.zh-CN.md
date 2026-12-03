@@ -47,7 +47,6 @@ strict-git-repo init
 
 ```bash
 strict-git-repo init my-project
-strict-git-repo init my-project --initial-version 0.1.0
 ```
 
 ## Skill

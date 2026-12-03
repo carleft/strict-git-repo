@@ -1,26 +1,15 @@
 #!/usr/bin/env node
-import { readFileSync } from "node:fs";
 import { init } from "../lib/scaffold.mjs";
-
-function toolVersion() {
-  try {
-    const pkg = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8"));
-    return pkg.version ?? "unknown";
-  } catch {
-    return "unknown";
-  }
-}
 
 const HELP = `strict-git-repo — scaffold an empty Git repo with strict versioning
 
 Usage:
-  strict-git-repo init [dir] [--initial-version <x.y.z>]
+  strict-git-repo init [dir]
 
 Without [dir], the current directory is initialized and must be empty.
 
 Options:
-  -h, --help              show this help
-  -V, --version           show the tool version
+  -h, --help   show this help
 
 The generated repo has:
   - GitHub Flow: short-lived branches, PRs, squash merge
@@ -37,13 +26,8 @@ function die(message) {
 const argv = process.argv.slice(2);
 const command = argv[0];
 
-if (!command || command === "help" || command === "-h" || command === "--help") {
+if (!command || command === "-h" || command === "--help") {
   console.log(HELP);
-  process.exit(0);
-}
-
-if (command === "-V" || command === "--version") {
-  console.log(toolVersion());
   process.exit(0);
 }
 
@@ -52,18 +36,12 @@ if (command !== "init") {
 }
 
 let dir = null;
-let initialVersion = "0.0.0";
 
 for (let i = 1; i < argv.length; i += 1) {
   const arg = argv[i];
   if (arg === "-h" || arg === "--help") {
     console.log(HELP);
     process.exit(0);
-  } else if (arg === "--initial-version") {
-    initialVersion = argv[++i];
-    if (!initialVersion) die("--initial-version requires a value");
-  } else if (arg.startsWith("--initial-version=")) {
-    initialVersion = arg.slice("--initial-version=".length);
   } else if (arg.startsWith("-")) {
     die(`unknown option "${arg}"`);
   } else if (!dir) {
@@ -73,13 +51,9 @@ for (let i = 1; i < argv.length; i += 1) {
   }
 }
 
-if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(initialVersion)) {
-  die(`invalid version "${initialVersion}" (expected MAJOR.MINOR.PATCH without leading zeros)`);
-}
-
 try {
   const inPlace = dir === null || dir === ".";
-  const result = init(dir ?? ".", { initialVersion });
+  const result = init(dir ?? ".");
   console.log(`created ${result.target}`);
   console.log(`  branch ${result.branch}, ${result.commits} commit`);
   console.log(`  VERSION ${result.version}${result.version === "0.0.0" ? " (unreleased)" : ""}`);

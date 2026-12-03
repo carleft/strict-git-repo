@@ -32,7 +32,7 @@ function run(cwd, argv, { allowFail = false } = {}) {
   return result;
 }
 
-export function init(dirArg, { initialVersion = "0.0.0" } = {}) {
+export function init(dirArg) {
   const target = path.resolve(process.cwd(), dirArg);
 
   if (existsSync(target) && readdirSync(target).length > 0) {
@@ -52,7 +52,7 @@ export function init(dirArg, { initialVersion = "0.0.0" } = {}) {
     const destName = entry === "gitignore" ? ".gitignore" : entry;
     cpSync(path.join(TEMPLATES, entry), path.join(target, destName), { recursive: true });
   }
-  writeFileSync(path.join(target, "VERSION"), `${initialVersion}\n`);
+  writeFileSync(path.join(target, "VERSION"), "0.0.0\n");
 
   const readme = path.join(target, "README.md");
   const projectName = path.basename(target);

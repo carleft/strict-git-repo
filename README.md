@@ -47,7 +47,6 @@ Every form initializes the **current directory**, which must be empty. To create
 
 ```bash
 strict-git-repo init my-project
-strict-git-repo init my-project --initial-version 0.1.0
 ```
 
 ## Skill
