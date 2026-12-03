@@ -24,7 +24,7 @@ npx strict-git-repo init
 锁定具体版本：
 
 ```bash
-npx strict-git-repo@0.2.0 init
+npx strict-git-repo@0.2.2 init
 ```
 
 或者装成全局 CLI：
@@ -37,11 +37,11 @@ strict-git-repo init
 想从 Git 安装，就锁定一个发布 tag：
 
 ```bash
-npm install -g github:carleft/strict-git-repo#v0.2.0
+npm install -g github:carleft/strict-git-repo#v0.2.2
 strict-git-repo init
 ```
 
-把 `v0.2.0` 换成[发布页](https://github.com/carleft/strict-git-repo/releases)上的任意 tag。
+把 `v0.2.2` 换成[发布页](https://github.com/carleft/strict-git-repo/releases)上的任意 tag。
 
 以上方式都会初始化**当前目录**，该目录必须为空。想让它自己建目录：
 
@@ -55,7 +55,7 @@ strict-git-repo init my-project --initial-version 0.1.0
 从发布 tag 安装 agent skill：
 
 ```bash
-npx skills add carleft/strict-git-repo@v0.2.0 -s strict-git-repo
+npx skills add carleft/strict-git-repo@v0.2.2 -s strict-git-repo
 ```
 
 之后直接让 agent「建一个带严格版本管理的新项目」，skill 跑的是同一个脚手架。

@@ -24,7 +24,7 @@ npx strict-git-repo init
 Pin an exact version:
 
 ```bash
-npx strict-git-repo@0.2.0 init
+npx strict-git-repo@0.2.2 init
 ```
 
 Or install the CLI:
@@ -37,11 +37,11 @@ strict-git-repo init
 To install from Git instead, pin a release tag:
 
 ```bash
-npm install -g github:carleft/strict-git-repo#v0.2.0
+npm install -g github:carleft/strict-git-repo#v0.2.2
 strict-git-repo init
 ```
 
-Replace `v0.2.0` with any tag from the [releases page](https://github.com/carleft/strict-git-repo/releases).
+Replace `v0.2.2` with any tag from the [releases page](https://github.com/carleft/strict-git-repo/releases).
 
 Every form initializes the **current directory**, which must be empty. To create a directory instead:
 
@@ -55,7 +55,7 @@ strict-git-repo init my-project --initial-version 0.1.0
 Install the agent skill from a release tag:
 
 ```bash
-npx skills add carleft/strict-git-repo@v0.2.0 -s strict-git-repo
+npx skills add carleft/strict-git-repo@v0.2.2 -s strict-git-repo
 ```
 
 Then ask the agent to create a new project with strict versioning; the skill runs the same scaffolder.
