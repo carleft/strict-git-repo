@@ -2,14 +2,13 @@ name: guard
 
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+    types: [opened, edited, synchronize, reopened]
   push:
     branches: [main]
     tags: ["v*"]
 
 permissions:
   contents: read
-  pull-requests: read
 
 jobs:
   version-sync:
@@ -21,19 +20,9 @@ jobs:
       - name: VERSION is semver, matches package.json, and never goes backwards
         run: |
           set -euo pipefail
-          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
-          version_ge() {
-            local a1 a2 a3 b1 b2 b3
-            IFS=. read -r a1 a2 a3 <<< "$1"
-            IFS=. read -r b1 b2 b3 <<< "$2"
-            (( a1 > b1 )) && return 0
-            (( a1 < b1 )) && return 1
-            (( a2 > b2 )) && return 0
-            (( a2 < b2 )) && return 1
-            (( a3 >= b3 ))
-          }
+          source scripts/version.sh
           v="$(tr -d '[:space:]' < VERSION)"
-          if ! [[ "$v" =~ $semver ]]; then
+          if ! is_semver "$v"; then
             echo "VERSION is not MAJOR.MINOR.PATCH without leading zeros: $v" >&2
             exit 1
           fi
@@ -45,10 +34,50 @@ jobs:
             fi
           fi
           latest="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)"
-          if [[ -n "$latest" ]] && ! version_ge "$v" "${latest#v}"; then
+          if [[ -n "$latest" ]] && version_gt "${latest#v}" "$v"; then
             echo "VERSION $v is lower than the latest tag $latest" >&2
             exit 1
           fi
+
+      - name: On a push to main, VERSION never decreases and only changes in release commits
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          source scripts/version.sh
+          if [[ -z "${BEFORE:-}" || "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "$BEFORE:VERSION" 2>/dev/null; then
+            echo "no previous VERSION on main to compare against"
+            exit 0
+          fi
+          old="$(git show "$BEFORE:VERSION" | tr -d '[:space:]')"
+          new="$(tr -d '[:space:]' < VERSION)"
+          if ! is_semver "$old" || ! is_semver "$new"; then
+            echo "VERSION is not MAJOR.MINOR.PATCH without leading zeros: $old -> $new" >&2
+            exit 1
+          fi
+          if version_gt "$old" "$new"; then
+            echo "VERSION must not decrease on main: $old -> $new" >&2
+            exit 1
+          fi
+          while IFS= read -r commit; do
+            subject="$(git log -1 --format=%s "$commit")"
+            version="$(git show "$commit:VERSION" | tr -d '[:space:]')"
+            if [[ "$subject" != "chore(release): v$version" ]]; then
+              echo "commit $commit changes VERSION but is not a release commit" >&2
+              echo "expected subject: chore(release): v$version" >&2
+              echo "actual subject:   $subject" >&2
+              exit 1
+            fi
+          done < <(git rev-list "$BEFORE..HEAD" -- VERSION)
+
+      - name: Source repository checks
+        run: |
+          if [[ ! -d skills/strict-git-repo/templates ]]; then
+            echo "not the strict-git-repo source repository; skipping"
+            exit 0
+          fi
+          bash tests/run.sh
 
   pull-request:
     if: github.event_name == 'pull_request'
@@ -66,28 +95,17 @@ jobs:
             echo "PR title must follow Conventional Commits; it becomes the squash commit." >&2
             exit 1
           fi
-      - name: VERSION only moves forward, and only with the release label
+      - name: VERSION only moves forward, and only as a release commit
         env:
-          GH_TOKEN: ${{ github.token }}
           BASE: ${{ github.base_ref }}
-          PR: ${{ github.event.number }}
+          TITLE: ${{ github.event.pull_request.title }}
         run: |
           set -euo pipefail
-          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
-          version_gt() {
-            local a1 a2 a3 b1 b2 b3
-            IFS=. read -r a1 a2 a3 <<< "$1"
-            IFS=. read -r b1 b2 b3 <<< "$2"
-            (( a1 > b1 )) && return 0
-            (( a1 < b1 )) && return 1
-            (( a2 > b2 )) && return 0
-            (( a2 < b2 )) && return 1
-            (( a3 > b3 ))
-          }
+          source scripts/version.sh
           git fetch origin "$BASE" --quiet
           old="$(git show "origin/$BASE:VERSION" | tr -d '[:space:]')"
           new="$(tr -d '[:space:]' < VERSION)"
-          if ! [[ "$old" =~ $semver && "$new" =~ $semver ]]; then
+          if ! is_semver "$old" || ! is_semver "$new"; then
             echo "VERSION is not MAJOR.MINOR.PATCH without leading zeros: $old -> $new" >&2
             exit 1
           fi
@@ -99,9 +117,8 @@ jobs:
             echo "VERSION must increase: $old -> $new" >&2
             exit 1
           fi
-          labels="$(gh pr view "$PR" --json labels --jq '.labels[].name')"
-          if ! grep -qx "release" <<<"$labels"; then
-            echo "VERSION changed without the 'release' label" >&2
+          if [[ "$TITLE" != "chore(release): v$new" ]]; then
+            echo "a VERSION change must become a release commit; title the PR 'chore(release): v$new'" >&2
             exit 1
           fi
 
@@ -118,7 +135,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if ! [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+          source scripts/version.sh
+          if [[ "$TAG" != v* ]] || ! is_semver "${TAG#v}"; then
             echo "tag $TAG is not vMAJOR.MINOR.PATCH without leading zeros" >&2
             exit 1
           fi
@@ -130,19 +148,9 @@ jobs:
       - name: Tag matches VERSION, moves forward, and lands on main
         run: |
           set -euo pipefail
-          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
-          version_gt() {
-            local a1 a2 a3 b1 b2 b3
-            IFS=. read -r a1 a2 a3 <<< "$1"
-            IFS=. read -r b1 b2 b3 <<< "$2"
-            (( a1 > b1 )) && return 0
-            (( a1 < b1 )) && return 1
-            (( a2 > b2 )) && return 0
-            (( a2 < b2 )) && return 1
-            (( a3 > b3 ))
-          }
+          source scripts/version.sh
           tag="$GITHUB_REF_NAME"
-          if ! [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+          if [[ "$tag" != v* ]] || ! is_semver "${tag#v}"; then
             echo "tag $tag is not vMAJOR.MINOR.PATCH without leading zeros" >&2
             exit 1
           fi

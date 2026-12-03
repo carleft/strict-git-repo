@@ -6,6 +6,9 @@
   "bin": {
     "strict-git-repo": "skills/strict-git-repo/bin/strict-git-repo.mjs"
   },
+  "scripts": {
+    "test": "bash tests/run.sh"
+  },
   "files": [
     "skills/strict-git-repo",
     "README.md",

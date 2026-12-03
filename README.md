@@ -55,7 +55,7 @@ First release:
 scripts/release.sh minor "first release"   # -> v0.1.0
 ```
 
-The release script refuses to run off `main`, on a dirty tree, out of sync with `origin/main`, or when the tag already exists. It updates `VERSION` and `CHANGELOG.md`, commits `chore(release): vX.Y.Z`, creates an annotated tag, and pushes when an `origin` remote exists. In a Node project it also updates `package.json` and `package-lock.json`.
+The release script refuses to run off `main`, on a dirty tree, out of sync with `origin/main`, or when the tag already exists. It updates `VERSION` and `CHANGELOG.md`, commits `chore(release): vX.Y.Z`, and creates an annotated tag once that commit is on `main`. In a Node project it also updates `package.json` and `package-lock.json`. If `main` is protected, it pushes a `release/vX.Y.Z` branch and opens a release PR instead; after the PR is squash-merged, run `scripts/release.sh --tag "notes"` to create and push the tag.
 
 ## Requirements
 

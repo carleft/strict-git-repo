@@ -62,11 +62,7 @@ export function init(dirArg, { initialVersion = "0.0.0" } = {}) {
     chmodSync(path.join(target, file), 0o755);
   }
 
-  const initResult = run(target, ["git", "init", "-b", "main"], { allowFail: true });
-  if (initResult.status !== 0) {
-    run(target, ["git", "init"]);
-    run(target, ["git", "symbolic-ref", "HEAD", "refs/heads/main"]);
-  }
+  run(target, ["git", "init", "-b", "main"]);
 
   run(target, ["git", "add", "-A"]);
   run(target, ["bash", "scripts/setup-hooks.sh"]);

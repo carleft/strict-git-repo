@@ -40,7 +40,7 @@ Replace `<skill-dir>` with the absolute path of the directory containing this `S
 - `.githooks/commit-msg`: enforces Conventional Commits
 - `.githooks/pre-push`: blocks manual tag pushes
 - `scripts/release.sh`: the only path that bumps `VERSION`, syncs `package.json` when present, and creates a tag
-- `.github/workflows/guard.yml`: validates PR titles, release labels, and tags
+- `.github/workflows/guard.yml`: validates PR titles, release-only `VERSION` changes, and tags
 - `README.md`, `CHANGELOG.md`
 
 Hooks are installed into `.git/hooks` at init and the first commit `chore: initial scaffold` is created. No tag and no remote are created.
