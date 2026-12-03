@@ -2,6 +2,10 @@
 
 <!-- releases -->
 
+## v0.2.2 - 2026-12-03
+
+Fix install examples in the READMEs
+
 ## v0.2.1 - 2026-12-03
 
 Add npm install paths and a tag-triggered npm publish workflow
