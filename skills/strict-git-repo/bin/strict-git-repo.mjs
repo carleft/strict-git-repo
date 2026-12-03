@@ -1,7 +1,15 @@
 #!/usr/bin/env node
+import { readFileSync } from "node:fs";
 import { init } from "../lib/scaffold.mjs";
 
-const TOOL_VERSION = "0.1.0";
+function toolVersion() {
+  try {
+    const pkg = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8"));
+    return pkg.version ?? "unknown";
+  } catch {
+    return "unknown";
+  }
+}
 
 const HELP = `strict-git-repo — scaffold an empty Git repo with strict versioning
 
@@ -35,7 +43,7 @@ if (!command || command === "help" || command === "-h" || command === "--help") 
 }
 
 if (command === "-V" || command === "--version") {
-  console.log(TOOL_VERSION);
+  console.log(toolVersion());
   process.exit(0);
 }
 
@@ -65,7 +73,9 @@ for (let i = 1; i < argv.length; i += 1) {
   }
 }
 
-if (!/^\d+\.\d+\.\d+$/.test(initialVersion)) die(`invalid version "${initialVersion}"`);
+if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(initialVersion)) {
+  die(`invalid version "${initialVersion}" (expected MAJOR.MINOR.PATCH without leading zeros)`);
+}
 
 try {
   const inPlace = dir === null || dir === ".";

@@ -8,6 +8,19 @@ cd "$(dirname "$0")/.."
 
 die() { echo "release: $*" >&2; exit 1; }
 
+version_gt() {
+  local a1 a2 a3 b1 b2 b3
+  IFS=. read -r a1 a2 a3 <<< "$1"
+  IFS=. read -r b1 b2 b3 <<< "$2"
+  (( a1 > b1 )) && return 0
+  (( a1 < b1 )) && return 1
+  (( a2 > b2 )) && return 0
+  (( a2 < b2 )) && return 1
+  (( a3 > b3 ))
+}
+
+semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+
 bump="${1:-patch}"
 notes="${2:-}"
 
@@ -22,11 +35,14 @@ if git remote get-url origin >/dev/null 2>&1; then
 fi
 
 current="$(tr -d '[:space:]' < VERSION)"
-[[ "$current" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "VERSION is not x.y.z: $current"
+[[ "$current" =~ $semver ]] || die "VERSION is not a semver without leading zeros: $current"
 
-if [[ "$bump" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+if [[ "$bump" =~ $semver ]]; then
   new="$bump"
 else
+  if [[ "$bump" == *.* ]]; then
+    die "version $bump is not MAJOR.MINOR.PATCH without leading zeros"
+  fi
   IFS=. read -r major minor patch <<< "$current"
   case "$bump" in
     patch) patch=$((patch + 1)) ;;
@@ -38,6 +54,7 @@ else
 fi
 
 [[ -z "$(git tag -l "v$new")" ]] || die "tag v$new already exists"
+version_gt "$new" "$current" || die "new version $new must be greater than current $current"
 
 printf '%s\n' "$new" > VERSION
 

@@ -16,12 +16,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: VERSION is semver and matches package.json when present
+        with:
+          fetch-depth: 0
+      - name: VERSION is semver, matches package.json, and never goes backwards
         run: |
           set -euo pipefail
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          version_ge() {
+            local a1 a2 a3 b1 b2 b3
+            IFS=. read -r a1 a2 a3 <<< "$1"
+            IFS=. read -r b1 b2 b3 <<< "$2"
+            (( a1 > b1 )) && return 0
+            (( a1 < b1 )) && return 1
+            (( a2 > b2 )) && return 0
+            (( a2 < b2 )) && return 1
+            (( a3 >= b3 ))
+          }
           v="$(tr -d '[:space:]' < VERSION)"
-          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "VERSION is not x.y.z: $v" >&2
+          if ! [[ "$v" =~ $semver ]]; then
+            echo "VERSION is not MAJOR.MINOR.PATCH without leading zeros: $v" >&2
             exit 1
           fi
           if [[ -f package.json ]]; then
@@ -30,6 +43,11 @@ jobs:
               echo "VERSION $v != package.json $p" >&2
               exit 1
             fi
+          fi
+          latest="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)"
+          if [[ -n "$latest" ]] && ! version_ge "$v" "${latest#v}"; then
+            echo "VERSION $v is lower than the latest tag $latest" >&2
+            exit 1
           fi
 
   pull-request:
@@ -48,19 +66,38 @@ jobs:
             echo "PR title must follow Conventional Commits; it becomes the squash commit." >&2
             exit 1
           fi
-      - name: VERSION changes require the release label
+      - name: VERSION only moves forward, and only with the release label
         env:
           GH_TOKEN: ${{ github.token }}
           BASE: ${{ github.base_ref }}
           PR: ${{ github.event.number }}
         run: |
           set -euo pipefail
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          version_gt() {
+            local a1 a2 a3 b1 b2 b3
+            IFS=. read -r a1 a2 a3 <<< "$1"
+            IFS=. read -r b1 b2 b3 <<< "$2"
+            (( a1 > b1 )) && return 0
+            (( a1 < b1 )) && return 1
+            (( a2 > b2 )) && return 0
+            (( a2 < b2 )) && return 1
+            (( a3 > b3 ))
+          }
           git fetch origin "$BASE" --quiet
           old="$(git show "origin/$BASE:VERSION" | tr -d '[:space:]')"
           new="$(tr -d '[:space:]' < VERSION)"
+          if ! [[ "$old" =~ $semver && "$new" =~ $semver ]]; then
+            echo "VERSION is not MAJOR.MINOR.PATCH without leading zeros: $old -> $new" >&2
+            exit 1
+          fi
           if [[ "$old" == "$new" ]]; then
             echo "no version change"
             exit 0
+          fi
+          if ! version_gt "$new" "$old"; then
+            echo "VERSION must increase: $old -> $new" >&2
+            exit 1
           fi
           labels="$(gh pr view "$PR" --json labels --jq '.labels[].name')"
           if ! grep -qx "release" <<<"$labels"; then
@@ -81,8 +118,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "tag $TAG is not vMAJOR.MINOR.PATCH" >&2
+          if ! [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "tag $TAG is not vMAJOR.MINOR.PATCH without leading zeros" >&2
             exit 1
           fi
           type="$(gh api "repos/${{ github.repository }}/git/ref/tags/$TAG" --jq '.object.type')"
@@ -90,18 +127,34 @@ jobs:
             echo "tag $TAG is not annotated (object type: $type)" >&2
             exit 1
           fi
-      - name: Tag matches VERSION and lands on main
+      - name: Tag matches VERSION, moves forward, and lands on main
         run: |
           set -euo pipefail
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          version_gt() {
+            local a1 a2 a3 b1 b2 b3
+            IFS=. read -r a1 a2 a3 <<< "$1"
+            IFS=. read -r b1 b2 b3 <<< "$2"
+            (( a1 > b1 )) && return 0
+            (( a1 < b1 )) && return 1
+            (( a2 > b2 )) && return 0
+            (( a2 < b2 )) && return 1
+            (( a3 > b3 ))
+          }
           tag="$GITHUB_REF_NAME"
-          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "tag $tag is not vMAJOR.MINOR.PATCH" >&2
+          if ! [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "tag $tag is not vMAJOR.MINOR.PATCH without leading zeros" >&2
             exit 1
           fi
           expected="${tag#v}"
           actual="$(tr -d '[:space:]' < VERSION)"
           if [[ "$actual" != "$expected" ]]; then
             echo "tag $tag does not match VERSION $actual" >&2
+            exit 1
+          fi
+          prev="$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -vxF "$tag" | head -n1 || true)"
+          if [[ -n "$prev" ]] && ! version_gt "$expected" "${prev#v}"; then
+            echo "tag $tag is not higher than the previous tag $prev" >&2
             exit 1
           fi
           git fetch origin main --quiet
