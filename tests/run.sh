@@ -338,6 +338,8 @@ else
 fi
 if grep -qF '{{PROJECT_NAME}}' README.md; then bad "root README has the placeholder"; else ok "root README is concrete"; fi
 check "template VERSION" "$(tr -d '[:space:]' < skills/strict-git-repo/templates/VERSION)" 0.0.0
+check "skill VERSION matches VERSION" \
+  "$(tr -d '[:space:]' < skills/strict-git-repo/VERSION)" "$(tr -d '[:space:]' < VERSION)"
 if grep -q '^## v' skills/strict-git-repo/templates/CHANGELOG.md; then
   bad "template CHANGELOG has release entries"
 else
