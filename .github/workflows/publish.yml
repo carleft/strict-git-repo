@@ -1,0 +1,34 @@
+name: publish
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+      - name: Use an npm CLI that supports trusted publishing
+        run: npm install -g npm@latest
+      - name: Tag matches package.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          v="$(node -p 'require("./package.json").version')"
+          if [[ "$TAG" != "v$v" ]]; then
+            echo "tag $TAG does not match package.json version $v" >&2
+            exit 1
+          fi
+      - run: npm test
+      - run: npm publish
