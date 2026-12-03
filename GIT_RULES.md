@@ -34,6 +34,7 @@ The `commit-msg` hook rejects anything else. A rejected commit is expected behav
 - A release is the only thing that changes `VERSION`, writes to `CHANGELOG.md`, commits `chore(release): vX.Y.Z`, and creates a tag.
 - In a Node project it also updates `package.json` and `package-lock.json`.
 - Agents must not run the release script, and must not perform those steps by hand.
+- `scripts/release.sh` does not touch `README.md`. If the README pins a version in an install example, update it to the version being released and commit that before running the release script.
 - If `main` is protected, the script pushes a `release/vX.Y.Z` branch and opens a release PR titled `chore(release): vX.Y.Z` instead of committing to `main`. Once that PR is merged, run the script again from an up-to-date `main` to create and push the tag.
 
 ```bash
