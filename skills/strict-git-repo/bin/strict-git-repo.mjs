@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { readFileSync } from "node:fs";
 import { init } from "../lib/scaffold.mjs";
 
 const HELP = `strict-git-repo — scaffold an empty Git repo with strict versioning
@@ -9,7 +10,8 @@ Usage:
 Without [dir], the current directory is initialized and must be empty.
 
 Options:
-  -h, --help   show this help
+  -h, --help     show this help
+  -V, --version  show the tool version
 
 The generated repo has:
   - GitHub Flow: short-lived branches, PRs, squash merge
@@ -23,11 +25,24 @@ function die(message) {
   process.exit(1);
 }
 
+function toolVersion() {
+  try {
+    return readFileSync(new URL("../VERSION", import.meta.url), "utf8").trim();
+  } catch {
+    return "unknown";
+  }
+}
+
 const argv = process.argv.slice(2);
 const command = argv[0];
 
 if (!command || command === "-h" || command === "--help") {
   console.log(HELP);
+  process.exit(0);
+}
+
+if (command === "-V" || command === "--version") {
+  console.log(toolVersion());
   process.exit(0);
 }
 
