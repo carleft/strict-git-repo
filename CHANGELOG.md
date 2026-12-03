@@ -2,6 +2,10 @@
 
 <!-- releases -->
 
+## v0.2.3 - 2026-12-03
+
+Drop CLI flags, sync the skill version from the release script
+
 ## v0.2.2 - 2026-12-03
 
 Fix install examples in the READMEs
