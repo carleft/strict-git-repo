@@ -1,6 +1,6 @@
 {
   "name": "strict-git-repo",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Scaffold an empty Git repository with strict version management: GitHub Flow, Conventional Commits, release-only version bumps and tags.",
   "type": "module",
   "bin": {
