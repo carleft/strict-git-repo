@@ -127,6 +127,13 @@ if [[ -f CHANGELOG.md ]]; then
   files+=(CHANGELOG.md)
 fi
 
+# Keep a nested copy of VERSION in sync when this repo ships one.
+if [[ -f skills/strict-git-repo/VERSION ]]; then
+  mkdir -p "$tmp/skills/strict-git-repo"
+  printf '%s\n' "$new" > "$tmp/skills/strict-git-repo/VERSION"
+  files+=(skills/strict-git-repo/VERSION)
+fi
+
 apply_and_commit() {
   local f
   for f in "${files[@]}"; do
