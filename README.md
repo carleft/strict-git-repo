@@ -1,5 +1,7 @@
 # strict-git-repo
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 Scaffold an empty Git repository with strict version management.
 
 One command creates a repo that is ready for AI-assisted iteration:
@@ -13,20 +15,35 @@ One command creates a repo that is ready for AI-assisted iteration:
 
 ## Install and run
 
-Run it straight from the repository:
+Run it without installing:
 
 ```bash
-npx -y github:carleft/strict-git-repo init
+npx strict-git-repo init
 ```
 
-Or install the CLI from the Git URL:
+Pin an exact version:
 
 ```bash
-npm install -g git+https://github.com/carleft/strict-git-repo.git
+npx strict-git-repo@0.2.0 init
+```
+
+Or install the CLI:
+
+```bash
+npm install -g strict-git-repo
 strict-git-repo init
 ```
 
-Both forms initialize the **current directory**, which must be empty. To create a directory instead:
+To install from Git instead, pin a release tag:
+
+```bash
+npm install -g github:carleft/strict-git-repo#v0.2.0
+strict-git-repo init
+```
+
+Replace `v0.2.0` with any tag from the [releases page](https://github.com/carleft/strict-git-repo/releases).
+
+Every form initializes the **current directory**, which must be empty. To create a directory instead:
 
 ```bash
 strict-git-repo init my-project
@@ -35,11 +52,20 @@ strict-git-repo init my-project --initial-version 0.1.0
 
 ## Skill
 
+Install the agent skill from a release tag:
+
 ```bash
-npx skills add <owner>/<repo> -s strict-git-repo
+npx skills add carleft/strict-git-repo@v0.2.0 -s strict-git-repo
 ```
 
 Then ask the agent to create a new project with strict versioning; the skill runs the same scaffolder.
+
+The skill also ships inside the npm package, so it follows the installed version:
+
+```bash
+npm install -D strict-git-repo
+npx skills sync -y
+```
 
 ## What `init` does
 
