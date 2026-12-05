@@ -224,7 +224,7 @@ try {
   });
 
   if (interactive) {
-    intro("strict-git-repo", toolVersion(), "Git workflow, without the guesswork.");
+    intro("strict-git-repo", toolVersion(), "A git workflow built for agents.");
   }
 
   let workflow = options.workflow ?? defaults.workflow;
@@ -373,7 +373,7 @@ try {
     ];
     const showReview = () => {
       clearScreen();
-      intro("strict-git-repo", toolVersion(), "Git workflow, without the guesswork.");
+      intro("strict-git-repo", toolVersion(), "A git workflow built for agents.");
       const options = reviewOptions();
       return select({
         message: "Review",
@@ -386,11 +386,11 @@ try {
       const action = await showReview();
       if (action === "submit") {
         clearScreen();
-        intro("strict-git-repo", toolVersion(), "Git workflow, without the guesswork.");
+        intro("strict-git-repo", toolVersion(), "A git workflow built for agents.");
         break;
       }
       clearScreen();
-      intro("strict-git-repo", toolVersion(), "Git workflow, without the guesswork.");
+      intro("strict-git-repo", toolVersion(), "A git workflow built for agents.");
       if (action === "workflow") {
         const selected = await chooseWorkflow();
         config.workflow = selected;
