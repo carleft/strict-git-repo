@@ -9,14 +9,25 @@ here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 source "$here/version.sh"
 
+main_branch="main"
+allow_direct_push="true"
+config_file="$here/../.strict-git-repo.conf"
+if [[ -f "$config_file" ]]; then
+  main_branch="$(sed -n 's/^MAIN_BRANCH=//p' "$config_file")"
+  allow_direct_push="$(sed -n 's/^ALLOW_DIRECT_PUSH=//p' "$config_file")"
+fi
+
 die() { echo "release: $*" >&2; exit 1; }
+[[ -n "$main_branch" ]] || die "MAIN_BRANCH is missing from .strict-git-repo.conf"
+[[ "$allow_direct_push" == "true" || "$allow_direct_push" == "false" ]] \
+  || die "ALLOW_DIRECT_PUSH must be true or false in .strict-git-repo.conf"
 
 require_no_tag() { [[ -z "$(git tag -l "v$1")" ]] || die "tag v$1 already exists"; }
 
 bump="${1:-patch}"
 notes="${2:-}"
 
-[[ "$(git rev-parse --abbrev-ref HEAD)" == "main" ]] || die "must be on main"
+[[ "$(git rev-parse --abbrev-ref HEAD)" == "$main_branch" ]] || die "must be on $main_branch"
 [[ -z "$(git status --porcelain)" ]] || die "working tree is not clean"
 
 has_remote=0
@@ -24,8 +35,9 @@ is_github=0
 if git remote get-url origin >/dev/null 2>&1; then
   has_remote=1
   if git remote get-url origin | grep -q github.com; then is_github=1; fi
-  git fetch origin main --quiet
-  [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] || die "main is not in sync with origin/main"
+  git fetch origin "$main_branch" --quiet \
+    || die "cannot fetch origin/$main_branch; check the remote and network, then retry"
+  [[ "$(git rev-parse HEAD)" == "$(git rev-parse "origin/$main_branch")" ]] || die "$main_branch is not in sync with origin/$main_branch"
 fi
 
 gh_release() { # version
@@ -79,67 +91,71 @@ require_no_tag "$new"
 version_gt "$new" "$current" || die "new version $new must be greater than current $current"
 
 # Build every file in a temp dir first; the working tree is touched only after
-# all inputs parse, so a bad package.json or lockfile leaves no dirt behind.
+# all inputs parse, so a bad manifest or project file leaves no dirt behind.
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-files=(VERSION)
-printf '%s\n' "$new" > "$tmp/VERSION"
 
-# Keep Node metadata in sync when this is a Node project.
-if [[ -f package.json ]]; then
-  command -v node >/dev/null 2>&1 || die "package.json exists but node is not installed"
-  node -e '
-    const fs = require("fs");
-    const [src, dest, ver] = process.argv.slice(1);
-    const data = JSON.parse(fs.readFileSync(src, "utf8"));
-    if (!("version" in data)) {
-      console.error("package.json has no \"version\" field");
-      process.exit(2);
-    }
-    data.version = ver;
-    fs.writeFileSync(dest, JSON.stringify(data, null, 2) + "\n");
-  ' package.json "$tmp/package.json" "$new" || die "package.json is not valid JSON or has no version field"
-  files+=(package.json)
-  if [[ -f package-lock.json ]]; then
-    node -e '
-      const fs = require("fs");
-      const [src, dest, ver] = process.argv.slice(1);
-      const lock = JSON.parse(fs.readFileSync(src, "utf8"));
-      lock.version = ver;
-      if (lock.packages && lock.packages[""]) lock.packages[""].version = ver;
-      fs.writeFileSync(dest, JSON.stringify(lock, null, 2) + "\n");
-    ' package-lock.json "$tmp/package-lock.json" "$new" || die "package-lock.json is not valid JSON"
-    files+=(package-lock.json)
-  fi
+[[ -f .version-sync.json ]] \
+  || die "missing .version-sync.json; run: strict-git-repo init to generate it"
+sync_log="$tmp/sync.log"
+if ! bash scripts/sync-version.sh --write --out "$tmp" "$new" > "$sync_log"; then
+  cat "$sync_log" >&2
+  die "version sync failed; fix the files above, then retry"
 fi
+files=()
+add_file() {
+  local candidate="$1" existing
+  if [[ "${#files[@]}" -gt 0 ]]; then
+    for existing in "${files[@]}"; do
+      [[ "$existing" == "$candidate" ]] && return 0
+    done
+  fi
+  files+=("$candidate")
+}
+while IFS= read -r line; do
+  [[ -n "$line" ]] && add_file "$line"
+done < "$sync_log"
+[[ "${#files[@]}" -gt 0 ]] || die "version sync produced no files"
 
 if [[ -f CHANGELOG.md ]]; then
-  grep -qx '<!-- releases -->' CHANGELOG.md || die "CHANGELOG.md has no '<!-- releases -->' marker"
-  awk -v ver="$new" -v day="$(date -u +%Y-%m-%d)" -v notes="$notes" '
+  changelog_source="CHANGELOG.md"
+  [[ -f "$tmp/CHANGELOG.md" ]] && changelog_source="$tmp/CHANGELOG.md"
+  grep -qx '<!-- releases -->' "$changelog_source" || die "CHANGELOG.md has no '<!-- releases -->' marker"
+  previous_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)"
+  bash scripts/changelog.sh "$previous_tag" HEAD "$new" "$notes" > "$tmp/body.md" \
+    || die "changelog generation failed"
+  [[ -s "$tmp/body.md" ]] || printf -- '- Release v%s\n' "$new" > "$tmp/body.md"
+  awk -v ver="$new" -v day="$(date -u +%Y-%m-%d)" -v body="$tmp/body.md" '
     { print }
     $0 == "<!-- releases -->" {
       print ""
       print "## v" ver " - " day
       print ""
-      if (notes != "") print notes; else print "- Release v" ver
+      while ((getline line < body) > 0) print line
+      close(body)
     }
-  ' CHANGELOG.md > "$tmp/CHANGELOG.md"
-  files+=(CHANGELOG.md)
-fi
-
-# Keep a nested copy of VERSION in sync when this repo ships one.
-if [[ -f skills/strict-git-repo/VERSION ]]; then
-  mkdir -p "$tmp/skills/strict-git-repo"
-  printf '%s\n' "$new" > "$tmp/skills/strict-git-repo/VERSION"
-  files+=(skills/strict-git-repo/VERSION)
+  ' "$changelog_source" > "$tmp/CHANGELOG.next.md"
+  mv "$tmp/CHANGELOG.next.md" "$tmp/CHANGELOG.md"
+  add_file CHANGELOG.md
 fi
 
 apply_and_commit() {
   local f
   for f in "${files[@]}"; do
+    [[ -f "$tmp/$f" ]] || die "version sync did not produce $f; refusing to change the working tree"
+  done
+  for f in "${files[@]}"; do
     mv -f "$tmp/$f" "$f"
   done
+  printf 'version sync: %s\n' "${files[*]}"
   git add "${files[@]}"
+  printf 'review with: git diff --cached\n'
+  if [[ "${RELEASE_REVIEW:-1}" != "0" && -t 0 && -t 1 ]]; then
+    if ! read -r -p "Press Enter to create the release commit, or Ctrl+C to cancel: " _; then
+      echo "release: cancelled before commit; staged changes remain" >&2
+      exit 1
+    fi
+  fi
   RELEASE_COMMIT=1 git commit -m "chore(release): v$new"
 }
 
@@ -150,16 +166,16 @@ if [[ "$has_remote" -eq 0 ]]; then
   exit 0
 fi
 
-# Commit on a release branch so a rejected push leaves main untouched; the tag is
-# created only once the release commit is on main, which keeps it valid when main
+# Commit on a release branch so a rejected push leaves the release branch untouched; the tag is
+# created only once the release commit is on the configured main branch, which keeps it valid when it
 # is protected and moves through a squash-merged PR.
 branch="release/v$new"
 [[ -z "$(git branch --list "$branch")" ]] || die "branch $branch already exists; finish or delete it first"
 git checkout -q -b "$branch"
 apply_and_commit
 
-if RELEASE_COMMIT=1 git push origin "HEAD:refs/heads/main"; then
-  git checkout -q main
+if [[ "$allow_direct_push" == "true" ]] && RELEASE_COMMIT=1 git push origin "HEAD:refs/heads/$main_branch"; then
+  git checkout -q "$main_branch"
   git merge -q --ff-only "$branch"
   git branch -q -d "$branch"
   tag_version "$new"
@@ -167,11 +183,11 @@ if RELEASE_COMMIT=1 git push origin "HEAD:refs/heads/main"; then
   exit 0
 fi
 
-git push -q -u origin "$branch" || die "main rejected the release and $branch could not be pushed; the release commit is on local branch $branch"
-echo "main rejected the release push; the release commit is on branch $branch"
+git push -q -u origin "$branch" || die "$main_branch rejected the release and $branch could not be pushed; the release commit is on local branch $branch"
+echo "$main_branch rejected the release push; the release commit is on branch $branch"
 if [[ "$is_github" -eq 1 ]] && command -v gh >/dev/null 2>&1; then
-  if ! gh pr create --base main --head "$branch" --title "chore(release): v$new" --body "Release v$new."; then
+  if ! gh pr create --base "$main_branch" --head "$branch" --title "chore(release): v$new" --body "Release v$new."; then
     echo "could not open the PR; open it yourself, titled 'chore(release): v$new'" >&2
   fi
 fi
-echo "after the release PR is merged, update main and run: scripts/release.sh --tag"
+echo "after the release PR is merged, update $main_branch and run: scripts/release.sh --tag"

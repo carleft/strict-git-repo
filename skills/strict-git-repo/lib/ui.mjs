@@ -1,0 +1,88 @@
+const useColor = Boolean(process.stdout.isTTY)
+  && !process.env.NO_COLOR
+  && process.env.TERM !== "dumb";
+
+const useCursor = Boolean(process.stdout.isTTY);
+
+export function cursorSupported() {
+  return useCursor;
+}
+
+function sgr(codes, text) {
+  if (!useColor) return text;
+  return `\x1b[${codes.join(";")}m${text}\x1b[0m`;
+}
+
+export const style = {
+  cyan: (text) => sgr([36], text),
+  green: (text) => sgr([32], text),
+  gray: (text) => sgr([90], text),
+  dim: (text) => sgr([2], text),
+  red: (text) => sgr([31], text),
+  yellow: (text) => sgr([33], text),
+  inverse: (text) => sgr([7], text),
+  badge: (text) => sgr([46, 30], ` ${text} `),
+};
+
+export const sym = {
+  bar: "│",
+  end: "└",
+  active: "◆",
+  submit: "◇",
+  radioOn: "●",
+  radioOff: "○",
+  error: "■",
+};
+
+const LOGO = [
+  " ███████╗████████╗██████╗ ██╗ ██████╗████████╗",
+  " ██╔════╝╚══██╔══╝██╔══██╗██║██╔════╝╚══██╔══╝",
+  " ███████╗   ██║   ██████╔╝██║██║        ██║",
+  " ╚════██║   ██║   ██╔══██╗██║██║        ██║",
+  " ███████║   ██║   ██║  ██║██║╚██████╗   ██║",
+  " ╚══════╝   ╚═╝   ╚═╝  ╚═╝╚═╝ ╚═════╝   ╚═╝",
+].join("\n");
+
+export function isInteractive() {
+  return Boolean(process.stdin.isTTY && process.stdout.isTTY);
+}
+
+export function clearScreen() {
+  if (useCursor) process.stdout.write("\x1b[2J\x1b[H");
+}
+
+export function intro(title, version, tagline) {
+  const width = process.stdout.columns || 80;
+  console.log(style.cyan(width >= 60 ? LOGO : `  ${title}`));
+  console.log();
+  console.log(`  ${style.badge(title)} ${style.dim(`v${version}`)}`);
+  if (tagline) console.log(`  ${style.dim(tagline)}`);
+  console.log(style.gray(sym.bar));
+}
+
+export function section(label) {
+  console.log(`${style.cyan(sym.active)}  ${label}`);
+}
+
+export function success(label) {
+  console.log(`${style.green(sym.submit)}  ${label}`);
+}
+
+export function kv(label, value) {
+  console.log(`${style.cyan(sym.bar)}  ${style.dim(label.padEnd(14))} ${value}`);
+}
+
+export function blank() {
+  console.log(style.gray(sym.bar));
+}
+
+export function outro(message) {
+  console.log(style.gray(sym.bar));
+  console.log(`${style.gray(sym.end)}  ${message}`);
+  console.log();
+}
+
+export function error(message) {
+  console.error(`${style.red(sym.error)}  ${message}`);
+}
+

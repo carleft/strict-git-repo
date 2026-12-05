@@ -1,11 +1,27 @@
 #!/usr/bin/env bash
-# Tags are release-only. Direct pushes to main are allowed.
+# Tags are release-only. Direct push behavior follows repository configuration.
 set -euo pipefail
 
 release="${RELEASE_COMMIT:-0}"
+config_file="$(git rev-parse --show-toplevel)/.strict-git-repo.conf"
+main_branch="main"
+allow_direct_push="true"
+if [[ -f "$config_file" ]]; then
+  main_branch="$(sed -n 's/^MAIN_BRANCH=//p' "$config_file")"
+  allow_direct_push="$(sed -n 's/^ALLOW_DIRECT_PUSH=//p' "$config_file")"
+  if [[ -z "$main_branch" || ( "$allow_direct_push" != "true" && "$allow_direct_push" != "false" ) ]]; then
+    echo "pre-push: .strict-git-repo.conf must define MAIN_BRANCH and ALLOW_DIRECT_PUSH=true|false" >&2
+    exit 1
+  fi
+fi
 
 while read -r _local_ref _local_sha remote_ref _remote_sha; do
   [[ -n "${remote_ref:-}" ]] || continue
+
+  if [[ "$remote_ref" == "refs/heads/$main_branch" && "$allow_direct_push" == "false" && "$release" != "1" ]]; then
+    echo "pre-push: direct pushes to $main_branch are disabled; push a feature branch and open a pull request" >&2
+    exit 1
+  fi
 
   if [[ "$remote_ref" == refs/tags/* && "$release" != "1" ]]; then
     echo "pre-push: pushing tag ${remote_ref#refs/tags/} is release-only. Run: scripts/release.sh" >&2

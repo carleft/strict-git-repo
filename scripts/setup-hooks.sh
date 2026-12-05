@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
-# Symlink .githooks/* into .git/hooks so the guards run locally.
+# Symlink .githooks/* into the repository hooks directory so the guards run locally.
 # An existing hook that is not our symlink is moved aside, never deleted.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-[[ -d .git ]] || { echo "setup-hooks: not a git repository; nothing to do"; exit 0; }
+git_dir="$(git rev-parse --git-common-dir 2>/dev/null)" \
+  || { echo "setup-hooks: not a git repository; nothing to do"; exit 0; }
+git_dir="$(cd "$git_dir" && pwd -P)"
+worktree="$(pwd -P)"
 [[ -d .githooks ]] || { echo "setup-hooks: no .githooks directory; nothing to do"; exit 0; }
 
-mkdir -p .git/hooks
+mkdir -p "$git_dir/hooks"
 for hook in .githooks/*; do
   [[ -f "$hook" ]] || continue
   name="$(basename "$hook")"
-  dest=".git/hooks/$name"
-  link="../../.githooks/$name"
+  dest="$git_dir/hooks/$name"
+  if [[ "$git_dir" == "$worktree/.git" ]]; then
+    link="../../.githooks/$name"
+  else
+    link="$worktree/.githooks/$name"
+  fi
   chmod +x "$hook"
   if [[ -L "$dest" ]] && [[ "$(readlink "$dest")" == "$link" ]]; then
     continue

@@ -1,7 +1,7 @@
 {
   "name": "strict-git-repo",
   "version": "0.2.3",
-  "description": "Scaffold an empty Git repository with strict version management: GitHub Flow, Conventional Commits, release-only version bumps and tags.",
+  "description": "Configure new or existing Git repositories with strict version management, Conventional Commits, and release-only tags.",
   "type": "module",
   "bin": {
     "strict-git-repo": "skills/strict-git-repo/bin/strict-git-repo.mjs"
