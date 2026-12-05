@@ -1,20 +1,57 @@
-# strict-git-repo
+<h1 align="center">strict-git-repo</h1>
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+<p align="center"><strong>Git workflow, without the guesswork.</strong></p>
 
-Configure a project with strict Git version management.
+<p align="center">
+  Configure new and existing projects with one release branch, Conventional Commits,
+  synchronized version metadata, and release-only tags.
+</p>
 
-One command creates a repo that is ready for AI-assisted iteration:
+<p align="center">
+  <a href="https://www.npmjs.com/package/strict-git-repo"><img alt="npm version" src="https://img.shields.io/npm/v/strict-git-repo?color=0891b2&label=npm"></a>
+  <a href="https://www.npmjs.com/package/strict-git-repo"><img alt="npm downloads" src="https://img.shields.io/npm/dm/strict-git-repo?color=0891b2"></a>
+  <a href="https://github.com/carleft/strict-git-repo/actions/workflows/guard.yml"><img alt="CI" src="https://github.com/carleft/strict-git-repo/actions/workflows/guard.yml/badge.svg"></a>
+  <a href="https://github.com/carleft/strict-git-repo/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/github/license/carleft/strict-git-repo"></a>
+  <a href="https://github.com/carleft/strict-git-repo/blob/main/package.json"><img alt="node" src="https://img.shields.io/node/v/strict-git-repo"></a>
+</p>
 
-- choose **Trunk-Based + Release Tags** (direct commits allowed), **GitHub Flow + Release Tags** (pull requests required), or a custom policy
-- one release main branch stays deployable; tags mark releases
-- `VERSION` as the single source of truth, language-agnostic
-- Node projects stay in sync: `package.json` and `package-lock.json` are updated to match `VERSION` on release
-- Conventional Commits enforced by a local hook
-- Release-only version bumps and tags, enforced by hooks and CI
-- `GIT_RULES.md` for the Git rules, referenced from `AGENTS.md` so project-specific agent rules stay separate
+<p align="center">
+  <a href="README.md">English</a> |
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-## Install and run
+<p align="center">
+  <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/overview.png" alt="strict-git-repo at a glance: one command, generated rules, enforced history" width="900">
+</p>
+
+<p align="center">
+  <a href="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/init-demo.mp4">
+    <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/init-demo.gif" alt="strict-git-repo interactive initialization" width="860">
+  </a>
+</p>
+
+<p align="center"><sub>17-second demo · click the image to open the MP4</sub></p>
+
+## Why strict-git-repo
+
+Most projects eventually need the same rules: a deployable main branch, readable
+commits, version numbers that agree everywhere, and tags that only the release
+process can create. Connecting those rules by hand is repetitive and easy to get
+wrong.
+
+`strict-git-repo` writes the policy once, then keeps local hooks, CI, version files,
+the changelog and release tags pointed at the same source of truth.
+
+| | |
+| --- | --- |
+| **Safe for existing projects** | Preserve history, remotes, tags, README, changelog and project files. Governance-file conflicts stop before anything is written. |
+| **Interactive by default** | Pick a workflow, release branch, version baseline, push policy and merge strategy in a guided terminal UI. |
+| **Release-only versioning** | `VERSION` changes only through `scripts/release.sh`; release commits and annotated tags are checked locally and in CI. |
+| **Language-agnostic sync** | Update JSON, TOML, YAML, XML, INI, Gradle, plain `VERSION`, README install pins and marker-annotated files from one manifest. |
+| **Agent-friendly** | A generated `AGENTS.md` points agents at `GIT_RULES.md`, so project-specific agent rules stay separate. |
+| **Small by design** | Plain shell hooks and scripts, no runtime dependency beyond Node and Git. |
+
+## Quick start
 
 Run it without installing:
 
@@ -22,77 +59,120 @@ Run it without installing:
 npx strict-git-repo init
 ```
 
-Pin an exact version:
+Pin a release:
 
 ```bash
 npx strict-git-repo@0.2.3 init
 ```
 
-Or install the CLI:
+Or install the CLI globally:
 
 ```bash
 npm install -g strict-git-repo
 strict-git-repo init
 ```
 
-To install from Git instead, pin a release tag:
+Install from Git at a release tag:
 
 ```bash
 npm install -g github:carleft/strict-git-repo#v0.2.3
 strict-git-repo init
 ```
 
-Replace the version with any tag from the [releases page](https://github.com/carleft/strict-git-repo/releases).
-
-Every form configures the **current directory** in place. Existing project files are preserved. Files that conflict with strict-git-repo rule files cause initialization to stop with a list of conflicts. To create or configure a directory instead:
+All forms configure the current directory in place. Pass a directory to create
+or configure it instead:
 
 ```bash
 strict-git-repo init my-project
 ```
 
-Interactive terminals launch a guided wizard: a colored banner, a tree-style progress guide, arrow-key workflow selection, and a summary before the first commit. It asks for a workflow, then **Quick setup** (recommended defaults) or **Customize**. Quick setup defaults to **Trunk-Based + Release Tags** and uses the existing repo's remote default branch when known, otherwise an existing `main`/`master` branch, and `main` for new projects. It detects the version baseline from project metadata or reachable tags and starts new projects at `0.0.0`. If project files already declare a version, the wizard requires that baseline and explains that the release step is the place to bump it. If an existing repository has no detectable baseline, the interactive CLI asks instead of guessing. A missing release branch is validated as soon as it is entered and can be created on the spot. The final **Review** screen keeps the banner, clears the wizard path, and makes each setting directly selectable; moving the cursor shows what Enter will edit, and the last row submits. Non-interactive runs use Quick setup. Use `--workflow trunk|github-flow|custom`, `--branch`, `--create-branch`, `--version`, `--allow-direct-push`, `--pull-request-only`, and `--merge-strategy` to set options explicitly. Changing a preset's push or merge policy records the workflow as `custom`.
+Non-interactive environments use Quick setup. Add `--quick` explicitly when you
+want the recommended defaults without prompts.
 
-## Skill
+## How it works
 
-Install the agent skill from a release tag:
+<p align="center">
+  <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/workflow.png" alt="strict-git-repo init, commit and release workflow" width="100%">
+</p>
 
-```bash
-npx skills add carleft/strict-git-repo@v0.2.3 -s strict-git-repo
+Three stages, one policy:
+
+1. **Initialize.** Choose a branch model, release branch and version baseline. Existing project files stay intact.
+2. **Commit.** Use Conventional Commits directly or through short-lived branches and pull requests, depending on the selected workflow.
+3. **Release.** `scripts/release.sh` computes the next version once, syncs every declared file, writes the changelog, creates the release commit and tags it.
+
+## Workflows
+
+| Preset | Best for | Defaults |
+| --- | --- | --- |
+| **Trunk-Based + Release Tags** | Small teams and fast iteration | Direct commits and pushes allowed; squash merges |
+| **GitHub Flow + Release Tags** | Protected branches and PR review | Pull requests required; squash merges |
+| **Custom** | Existing branch or merge conventions | Choose push policy and merge strategy independently |
+
+Existing repositories keep their release branch name. A missing branch is
+validated as soon as it is entered and can be created in place.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/workflow-presets.png" alt="Workflow presets: trunk-based, GitHub Flow, and custom branch shapes" width="100%">
+</p>
+
+## What `init` creates
+
+```text
+your-repo/
+├── .githooks/
+│   ├── commit-msg
+│   ├── pre-commit
+│   └── pre-push
+├── .github/workflows/guard.yml
+├── .strict-git-repo.conf
+├── .version-sync.json
+├── AGENTS.md
+├── CHANGELOG.md
+├── GIT_RULES.md
+├── VERSION
+└── scripts/
+    ├── changelog.sh
+    ├── check-commits.sh
+    ├── release.sh
+    ├── setup-hooks.sh
+    ├── sync-version.mjs
+    └── sync-version.sh
 ```
 
-Then ask the agent to create a new project with strict versioning; the skill runs the same scaffolder.
+`strict-git-repo` deliberately does **not** generate a `README.md`. It is a Git
+workflow tool, not a project boilerplate generator.
 
-The skill also ships inside the npm package, so it follows the installed version:
+Existing `.gitignore`, `.gitattributes`, `CHANGELOG.md` and `AGENTS.md` files are
+preserved. Existing Git history, remotes and tags are never rewritten.
 
-```bash
-npm install -D strict-git-repo
-npx skills sync -y
-```
-
-## What `init` does
-
-- creates the governance files in the target directory without generating a `README.md`
-- initializes non-Git projects on `main`; existing repositories keep history/remotes and use the selected existing branch as release main
-- writes `.strict-git-repo.conf` so release scripts and hooks use the same workflow, release branch, and push policy
-- writes `.version-sync.json`, a declarative list of the files that carry a version
-- installs `.githooks` into the repository hooks directory (including linked worktrees)
-- creates an English Conventional Commit: `chore: initialize project` for new repositories, or `chore: configure strict-git-repo` for existing repositories
-- preserves existing project files and stops before writing if governance files conflict
-- detects a version baseline from `VERSION`, Node package metadata, and reachable version tags
-- does not create tags or remotes; existing tags and remotes are preserved. Version `0.0.0` means "unreleased"
-- requires a clean working tree in existing Git repositories; stops if it cannot determine a safe version baseline
-
-First release:
+## Release flow
 
 ```bash
-scripts/release.sh minor "first release"   # -> v0.1.0
+# Commit normally
+git commit -m "feat: add billing"
+
+# Create a release
+scripts/release.sh minor "billing"
 ```
 
-The release script refuses to run off the configured release branch, on a dirty tree, out of sync with its remote, or when the tag already exists. It computes the next version once, then hands that single value to `scripts/sync-version.sh`, which rewrites every file declared in `.version-sync.json`. It commits `chore(release): vX.Y.Z` and creates an annotated tag once that commit is on the configured branch. When direct pushes are disabled or the branch is protected, it pushes a `release/vX.Y.Z` branch for a PR; after the PR is merged, run `scripts/release.sh --tag "notes"` to create and push the tag.
+The release script:
+
+- refuses to run off the configured release branch, on a dirty tree, out of sync
+  with its remote, or when the target tag already exists
+- computes the next version once and passes that value to every version adapter
+- commits `chore(release): vX.Y.Z` and creates an annotated `vX.Y.Z` tag
+- stages the changed files and, in an interactive terminal, pauses so you can
+  inspect `git diff --cached` before the release commit is created
+- falls back to a `release/vX.Y.Z` branch and PR instructions when direct pushes
+  are disabled or the branch is protected
+
+Set `RELEASE_REVIEW=0` to skip the interactive review pause in automation.
 
 ## Version sync
 
-`VERSION` is the source of truth. Other manifests cannot read it at build time, so `scripts/sync-version.sh` copies the release version into the files listed in `.version-sync.json`:
+`VERSION` is the source of truth. `scripts/sync-version.sh` updates the files
+declared in `.version-sync.json`:
 
 ```json
 {
@@ -106,21 +186,22 @@ The release script refuses to run off the configured release branch, on a dirty 
 }
 ```
 
-`init` generates this list only when `.version-sync.json` does not exist. The manifest is user-owned and is never overwritten: `sync-version.sh` never adds files on its own, so removing an entry stops that file from being touched. Add an entry manually when you introduce a new version file. Every declared file must exist; missing files fail the sync instead of being skipped silently. Adapters are structural, not global search-and-replace:
-
-| Type | Covers | Notes |
+| Type | Typical files | Notes |
 | --- | --- | --- |
 | `plain` | `VERSION` | Writes the version with a trailing newline |
-| `json` | `package.json`, `package-lock.json`, `composer.json`, `deno.json` | Optional `pointers` for nested fields; formatting is preserved |
+| `json` | `package.json`, `package-lock.json`, `composer.json` | Optional `pointers`; formatting is preserved |
 | `toml` | `pyproject.toml`, `Cargo.toml` | Targets one `section` and `key` |
 | `yaml` | `pubspec.yaml`, `Chart.yaml` | Keeps a `+build` suffix |
 | `xml` | `pom.xml`, `*.csproj`, `*.props` | Matches `<version>` at a given depth |
 | `ini` | `setup.cfg`, `tox.ini` | Targets one `section` |
 | `gradle` | `build.gradle`, `build.gradle.kts` | Rewrites the `version` declaration |
-| `marker` | any text file | Replaces the version on a line annotated with `x-sync-version` (inline or block) |
-| `npm-pin` | READMEs | Rewrites `pkg@1.2.3` and `pkg#v1.2.3` for the declared names only |
+| `marker` | Any text file | Replaces a version on a line marked `x-sync-version` |
+| `npm-pin` | READMEs | Updates `pkg@1.2.3` and `pkg#v1.2.3` for declared names only |
 
-`marker` is for files that have no structured manifest, such as docs, Helm values, or Docker Compose. Annotate the line that holds the version; the marker stays in place, so every release can update it again:
+The manifest is user-owned and never overwritten by `init`. Remove an entry to
+stop syncing a file; add one when you introduce a new version source.
+
+For files without a structured manifest, annotate the version line:
 
 ```yaml
 image: ghcr.io/acme/app:1.2.3  # x-sync-version
@@ -132,42 +213,86 @@ Install v1.2.3
 <!-- x-sync-version-end -->
 ```
 
-Lines without a marker are never touched. This follows the `x-release-please-version` convention used by release-please, so both markers are accepted.
+The `x-release-please-version` marker is accepted as well.
 
-## Changelog and commit checks
+## CLI
 
-`release.sh` builds the release body from Conventional Commits between the previous tag and `HEAD`, using the same grouping as `conventional-changelog`: breaking changes, features, bug fixes, performance, refactors, reverts. Commits of type `docs`, `test`, `ci`, and `build` are omitted so the changelog stays readable. Notes you pass as the second argument are printed first, above the generated sections.
-
-```bash
-scripts/changelog.sh v1.1.0 HEAD 1.2.0 "optional notes"
-scripts/check-commits.sh origin/main..HEAD
+```text
+strict-git-repo init [dir] [options]
 ```
 
-`check-commits.sh` applies exactly the same rule as the local `commit-msg` hook, so a commit that passes locally also passes CI. The guard workflow runs it on pull requests.
+| Option | Description |
+| --- | --- |
+| `--quick`, `--yes` | Use recommended defaults without prompts |
+| `--customize` | Ask about workflow settings |
+| `--workflow <name>` | `trunk`, `github-flow` or `custom` |
+| `--branch <name>` | Select the release main branch |
+| `--create-branch` | Create the selected branch if it does not exist |
+| `--version <x.y.z>` | Set the initial version baseline |
+| `--allow-direct-push` | Allow direct pushes to the release branch |
+| `--pull-request-only` | Require pull requests by policy |
+| `--merge-strategy <name>` | `squash`, `merge` or `rebase` |
+| `--force` | Replace generated rule files when they differ |
+| `--dry-run` | Show the plan without writing anything |
 
-## Relationship to other tools
+Run `strict-git-repo` without arguments to print help.
 
-This tool is an initializer and an orchestrator, not a replacement for the specialized tools:
+## Guardrails
 
-- **Hooks**: generated hooks are plain shell, so they work without Node, Python, or a package manager. If you already use `husky`, `pre-commit`, or `lefthook`, keep them; ours back up any existing hook instead of deleting it.
-- **Commit linting**: the built-in check is intentionally small. For custom rules, add `commitlint` and point your `commit-msg` hook at it.
-- **Releases**: `release.sh` is local-first. `release-please` or `changesets` are PR-driven; if you adopt one of them, keep this tool for repository setup and turn off the local release step.
-- **Version files**: `.version-sync.json` plays the role of `packageFiles`/`bumpFiles` in `standard-version` and `version_files` in `commitizen`.
+| Layer | What it protects |
+| --- | --- |
+| `commit-msg` | Conventional Commit subjects |
+| `pre-commit` | No hand-edited `VERSION` or `package.json` version changes; optional direct-push policy |
+| `pre-push` | Manual tag pushes and direct pushes when the policy disables them |
+| `guard.yml` | Version shape, declared version drift, PR titles, release commits and tag ancestry |
+| `release.sh` | One version calculation, one release commit, one annotated tag |
 
-Check and fix drift at any time:
+These checks are intentionally small. If you already use `husky`, `pre-commit`,
+`lefthook`, `commitlint`, `release-please` or `changesets`, keep them where they
+fit. `strict-git-repo` acts as the initializer and policy layer, not a replacement
+for every specialized tool.
+
+## Agent skill
+
+Install the skill from a release tag:
 
 ```bash
-scripts/sync-version.sh --check        # exits 1 and lists drifted files
-scripts/sync-version.sh --write 0.3.0  # rewrite declared files
+npx skills add carleft/strict-git-repo@v0.2.3 -s strict-git-repo
 ```
 
-`release.sh` prints the files it rewrote, stages them, and on an interactive terminal pauses before the release commit so you can run `git diff --cached`. Set `RELEASE_REVIEW=0` to skip that pause in automation.
+The skill ships inside the npm package too:
 
-Running `init` on a repository that already has rule files is an upgrade: it refuses to overwrite anything that differs until you pass `--force`. `--force` replaces generated files (`GIT_RULES.md`, `.githooks/*`, workflow, `scripts/*`, and config) but never `VERSION`, `.version-sync.json`, `CHANGELOG.md`, or `AGENTS.md`. Existing history, remotes, tags, and project files are preserved.
+```bash
+npm install -D strict-git-repo
+npx skills sync -y
+```
+
+Then ask an agent to configure a project with strict versioning. The skill runs
+the same scaffolder and reads `GIT_RULES.md` before making changes.
+
+## Development
+
+```bash
+npm test
+npm link
+```
+
+The repository's own hooks and CI enforce the same rules the tool generates.
+`npm test` runs the full suite in temporary directories.
+
+README media is stored in [`docs/assets`](https://github.com/carleft/strict-git-repo/tree/main/docs/assets).
+
+## Documentation
+
+- [GIT_RULES.md](https://github.com/carleft/strict-git-repo/blob/main/GIT_RULES.md) — the policy generated into projects
+- [SKILL.md](https://github.com/carleft/strict-git-repo/blob/main/skills/strict-git-repo/SKILL.md) — agent-facing usage
+- [CHANGELOG.md](https://github.com/carleft/strict-git-repo/blob/main/CHANGELOG.md) — release history
+- [Releases](https://github.com/carleft/strict-git-repo/releases)
+- [Issues](https://github.com/carleft/strict-git-repo/issues)
 
 ## Requirements
 
-Node 18+ and git. `gh` is optional, used for the GitHub release step.
+Node 18+ and Git. `gh` is optional and used for GitHub release creation.
 
 ## License
 

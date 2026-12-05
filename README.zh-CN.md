@@ -1,98 +1,169 @@
-# strict-git-repo
+<h1 align="center">strict-git-repo</h1>
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+<p align="center"><strong>不用猜的 Git 工作流。</strong></p>
 
-为新项目或已有项目配置严格的 Git 版本管理。
+<p align="center">
+  为新项目或已有项目配置单一发布主分支、Conventional Commits、
+  多文件版本同步，以及只能由发布流程创建的 tag。
+</p>
 
-一条命令就能得到一个适合 AI 反复迭代的仓库：
+<p align="center">
+  <a href="https://www.npmjs.com/package/strict-git-repo"><img alt="npm version" src="https://img.shields.io/npm/v/strict-git-repo?color=0891b2&label=npm"></a>
+  <a href="https://www.npmjs.com/package/strict-git-repo"><img alt="npm downloads" src="https://img.shields.io/npm/dm/strict-git-repo?color=0891b2"></a>
+  <a href="https://github.com/carleft/strict-git-repo/actions/workflows/guard.yml"><img alt="CI" src="https://github.com/carleft/strict-git-repo/actions/workflows/guard.yml/badge.svg"></a>
+  <a href="https://github.com/carleft/strict-git-repo/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/github/license/carleft/strict-git-repo"></a>
+  <a href="https://github.com/carleft/strict-git-repo/blob/main/package.json"><img alt="node" src="https://img.shields.io/node/v/strict-git-repo"></a>
+</p>
 
-- 可选择 **Trunk-Based + Release Tags**（允许直接提交）、**GitHub Flow + Release Tags**（必须走 PR），或自定义策略
-- 只有一个发布主分支，tag 作为发布节点
-- `VERSION` 是唯一版本来源，与语言无关
-- Node 项目保持同步：发布时 `package.json` 和 `package-lock.json` 会更新到与 `VERSION` 一致
-- 本地 hook 强制 Conventional Commits
-- hook 和 CI 强制「只有发布才能改版本号、打 tag」
-- Git 规则写在 `GIT_RULES.md`，由 `AGENTS.md` 引用，项目自己的 agent 规则单独放
+<p align="center">
+  <a href="README.md">English</a> |
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-## 安装与运行
+<p align="center">
+  <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/overview.zh-CN.png" alt="strict-git-repo 一览：一条命令、规则随仓库生成、历史强制检查" width="900">
+</p>
 
-不安装，直接运行：
+<p align="center">
+  <a href="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/init-demo.mp4">
+    <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/init-demo.gif" alt="strict-git-repo 交互式初始化" width="860">
+  </a>
+</p>
+
+<p align="center"><sub>17 秒演示 · 点击图片打开 MP4</sub></p>
+
+## 为什么需要它
+
+项目最后通常都需要同一套规则：主分支随时可发布、提交信息可读、所有版本号
+一致，并且 tag 只能由发布流程创建。手工维护这些约束既重复又容易漏。
+
+`strict-git-repo` 把规则写一次，然后让本地 hooks、CI、版本文件、changelog
+和发布 tag 都指向同一个事实来源。
+
+| | |
+| --- | --- |
+| **兼容已有项目** | 保留历史、remote、tag、README、changelog 和项目文件。规则文件冲突时会在写入前停止。 |
+| **默认交互式** | 在终端里选择开发模式、发布主分支、版本基线、推送策略和合并策略。 |
+| **版本只允许发布修改** | `VERSION` 只能通过 `scripts/release.sh` 变化；发布提交和附注 tag 同时受本地与 CI 检查。 |
+| **跨语言版本同步** | 通过一份 manifest 同步 JSON、TOML、YAML、XML、INI、Gradle、纯文本 `VERSION`、README 安装示例和标记文件。 |
+| **对 Agent 友好** | 生成的 `AGENTS.md` 指向 `GIT_RULES.md`，项目自己的 Agent 规则可以单独维护。 |
+| **保持简单** | hooks 和发布脚本都是普通 shell，除 Node 和 Git 外没有运行时依赖。 |
+
+## 快速开始
+
+不安装直接运行：
 
 ```bash
 npx strict-git-repo init
 ```
 
-锁定具体版本：
+固定版本：
 
 ```bash
 npx strict-git-repo@0.2.3 init
 ```
 
-或者装成全局 CLI：
+或者全局安装：
 
 ```bash
 npm install -g strict-git-repo
 strict-git-repo init
 ```
 
-想从 Git 安装，就锁定一个发布 tag：
+从 Git tag 安装：
 
 ```bash
 npm install -g github:carleft/strict-git-repo#v0.2.3
 strict-git-repo init
 ```
 
-把版本号换成[发布页](https://github.com/carleft/strict-git-repo/releases)上的任意 tag。
-
-以上方式都会在**当前目录**直接配置 Git 规则，已有项目文件会保留；不会生成 `README.md`。如果规则文件路径已有不同内容，会列出冲突并停止，不会覆盖或静默跳过。也可以指定一个目录：
+以上方式都会直接配置当前目录。也可以指定目录：
 
 ```bash
 strict-git-repo init my-project
 ```
 
-交互式终端会启动引导式向导：彩色标题、树状进度线、方向键选择开发模式，并在首次提交前展示配置摘要。之后询问使用**快速初始化**（推荐默认项）还是**自定义流程**。快速初始化默认选择 **Trunk-Based + Release Tags**，并优先识别仓库远端默认分支，其次选择已有的 `main`/`master`；新项目使用 `main`。版本基线从项目版本文件或当前分支可达的 tag 推断，新项目默认 `0.0.0`；项目文件已有版本时，向导会要求使用该基线，并提示通过发布流程升级。已有仓库无法推断版本时会询问，不会猜测。输入不存在的发布分支时会立即校验，并可当场选择创建。最终的 **Review** 页面保留标题，清掉向导过程，每一项配置都可以直接选中；光标移动时会提示回车能修改什么，最后一行是提交。非交互运行默认走快速初始化。也可以通过 `--workflow trunk|github-flow|custom`、`--branch`、`--create-branch`、`--version`、`--allow-direct-push`、`--pull-request-only` 和 `--merge-strategy` 显式指定；修改预设的推送或合并策略时，模式会记录为 `custom`。
+非交互环境默认使用快速初始化。明确想跳过提问时，可以加 `--quick`。
 
-## Skill
+## 工作方式
 
-从发布 tag 安装 agent skill：
+<p align="center">
+  <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/workflow.png" alt="strict-git-repo 初始化、提交和发布流程" width="100%">
+</p>
 
-```bash
-npx skills add carleft/strict-git-repo@v0.2.3 -s strict-git-repo
+三个阶段，一套策略：
+
+1. **初始化。** 选择分支模型、发布主分支和版本基线，已有项目文件保持不变。
+2. **提交。** 按所选工作流直接提交，或通过短命分支和 Pull Request 合并。
+3. **发布。** `scripts/release.sh` 只计算一次新版本，同步所有声明文件、写入 changelog、创建发布提交并打 tag。
+
+## 开发模式
+
+| 预设 | 适合 | 默认行为 |
+| --- | --- | --- |
+| **Trunk-Based + Release Tags** | 小团队和快速迭代 | 允许直接提交和推送；squash 合并 |
+| **GitHub Flow + Release Tags** | 需要保护分支和 PR review | 必须走 PR；squash 合并 |
+| **Custom** | 已有分支或合并习惯 | 单独选择推送策略和合并策略 |
+
+已有仓库会保留自己的发布主分支名称。输入不存在的分支时会立即校验，并可当场创建。
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/workflow-presets.zh-CN.png" alt="工作流预设：Trunk-Based、GitHub Flow 与自定义分支形态对比" width="100%">
+</p>
+
+## `init` 会生成什么
+
+```text
+your-repo/
+├── .githooks/
+│   ├── commit-msg
+│   ├── pre-commit
+│   └── pre-push
+├── .github/workflows/guard.yml
+├── .strict-git-repo.conf
+├── .version-sync.json
+├── AGENTS.md
+├── CHANGELOG.md
+├── GIT_RULES.md
+├── VERSION
+└── scripts/
+    ├── changelog.sh
+    ├── check-commits.sh
+    ├── release.sh
+    ├── setup-hooks.sh
+    ├── sync-version.mjs
+    └── sync-version.sh
 ```
 
-之后直接让 agent「建一个带严格版本管理的新项目」，skill 跑的是同一个脚手架。
+这个工具刻意**不生成** `README.md`。它负责 Git 工作流，不是项目脚手架模板。
 
-skill 也随 npm 包一起发布，所以可以跟着依赖版本走：
+已有 `.gitignore`、`.gitattributes`、`CHANGELOG.md` 和 `AGENTS.md` 会保留；
+已有 Git 历史、remote 和 tag 不会被改写。
 
-```bash
-npm install -D strict-git-repo
-npx skills sync -y
-```
-
-## `init` 做了什么
-
-- 在目标目录生成 Git 治理文件，不生成 `README.md`
-- 普通项目默认以 `main` 初始化；已有仓库保留历史和 remote，并指定一个已有分支作为发布主分支
-- 写入 `.strict-git-repo.conf`，让发布脚本和 hooks 共用开发模式、主分支及推送策略
-- 写入 `.version-sync.json`，声明哪些文件携带版本号
-- 把 `.githooks` 安装到仓库的 hooks 目录（linked worktree 也支持）
-- 自动生成英文 Conventional Commit：新仓库使用 `chore: initialize project`，已有仓库使用 `chore: configure strict-git-repo`
-- 保留已有项目文件；规则文件冲突时先列出路径并停止
-- 从 `VERSION`、Node 包版本和可达的版本 tag 推断版本基线
-- 不新建 tag 或 remote；已有 tag 和 remote 会保留。版本 `0.0.0` 表示「尚未发布」
-- 已有 Git 仓库必须工作区干净；若无法从版本文件或可达 tag 推断基线，会停止并要求先明确版本
-
-第一次发布：
+## 发布流程
 
 ```bash
-scripts/release.sh minor "first release"   # -> v0.1.0
+# 正常提交
+git commit -m "feat: add billing"
+
+# 创建发布
+scripts/release.sh minor "billing"
 ```
 
-发布脚本使用配置中的发布主分支。工作区有改动、与远端不同步或 tag 已存在时会拒绝执行。它只计算一次新版本号，然后交给 `scripts/sync-version.sh` 按 `.version-sync.json` 改写所有声明的文件；随后提交 `chore(release): vX.Y.Z` 并创建附注 tag。关闭直接推送或分支受保护时，会推送 `release/vX.Y.Z` 分支以供 PR 合并。
+发布脚本会：
+
+- 拒绝在错误分支、脏工作区、与远端不同步或目标 tag 已存在时执行
+- 只计算一次新版本，然后把该版本交给所有版本适配器
+- 创建 `chore(release): vX.Y.Z` 提交和附注 `vX.Y.Z` tag
+- 暂存修改，并在交互式终端里暂停，方便运行 `git diff --cached` 检查提交内容
+- 在禁止直接推送或分支受保护时，回退到 `release/vX.Y.Z` 分支和 PR 流程
+
+自动化场景可设置 `RELEASE_REVIEW=0` 跳过交互暂停。
 
 ## 版本同步
 
-`VERSION` 是唯一版本来源。其他清单文件无法在构建时读取它，所以 `scripts/sync-version.sh` 会把发布版本写入 `.version-sync.json` 声明的文件：
+`VERSION` 是唯一版本来源。`scripts/sync-version.sh` 会更新 `.version-sync.json`
+声明的文件：
 
 ```json
 {
@@ -106,21 +177,21 @@ scripts/release.sh minor "first release"   # -> v0.1.0
 }
 ```
 
-`init` 只在 `.version-sync.json` 不存在时生成这份清单。清单归用户所有，不会被覆盖：`sync-version.sh` 不会自行追加文件，所以从清单里删掉一条，就等于停止同步该文件。新增版本文件时手动加一条。清单声明的文件必须存在；文件缺失会让同步失败，而不是被静默跳过。适配器是结构化的，不是全文搜索替换：
-
-| 类型 | 覆盖 | 说明 |
+| 类型 | 常见文件 | 说明 |
 | --- | --- | --- |
 | `plain` | `VERSION` | 写入版本号并保留结尾换行 |
-| `json` | `package.json`、`package-lock.json`、`composer.json`、`deno.json` | 可用 `pointers` 指向嵌套字段；保留原格式 |
+| `json` | `package.json`、`package-lock.json`、`composer.json` | 可用 `pointers`；保留原格式 |
 | `toml` | `pyproject.toml`、`Cargo.toml` | 定位指定 `section` 和 `key` |
 | `yaml` | `pubspec.yaml`、`Chart.yaml` | 保留 `+build` 后缀 |
 | `xml` | `pom.xml`、`*.csproj`、`*.props` | 按深度匹配 `<version>` |
 | `ini` | `setup.cfg`、`tox.ini` | 定位指定 `section` |
 | `gradle` | `build.gradle`、`build.gradle.kts` | 改写 `version` 声明 |
-| `marker` | 任意文本文件 | 替换带有 `x-sync-version` 标记的那一行上的版本号（行内或区块） |
-| `npm-pin` | README | 只改声明过的包名，支持 `pkg@1.2.3` 与 `pkg#v1.2.3` |
+| `marker` | 任意文本文件 | 替换带有 `x-sync-version` 标记的版本号 |
+| `npm-pin` | README | 只更新声明包名的 `pkg@1.2.3` 和 `pkg#v1.2.3` |
 
-`marker` 用于没有结构化清单的文件，比如文档、Helm values、Docker Compose。给持有版本号的那一行加标记，标记会保留，所以每次发版都能再次更新：
+manifest 归用户所有，`init` 不会覆盖。删掉一条就停止同步该文件；新增版本文件时手动加一条。
+
+没有结构化清单的文件，可以标记版本所在行：
 
 ```yaml
 image: ghcr.io/acme/app:1.2.3  # x-sync-version
@@ -132,42 +203,83 @@ Install v1.2.3
 <!-- x-sync-version-end -->
 ```
 
-没有标记的行永远不会被改动。这沿用了 release-please 的 `x-release-please-version` 约定，两种标记都支持。
+也支持 `x-release-please-version` 标记。
 
-## Changelog 与提交校验
+## CLI
 
-`release.sh` 会根据上一个 tag 到 `HEAD` 之间的 Conventional Commits 自动生成发布说明，分组方式与 `conventional-changelog` 一致：破坏性变更、新功能、修复、性能、重构、回滚。`docs`、`test`、`ci`、`build` 类型的提交会被省略，避免噪音。你作为第二个参数传入的 notes 会打印在最前面。
-
-```bash
-scripts/changelog.sh v1.1.0 HEAD 1.2.0 "可选说明"
-scripts/check-commits.sh origin/main..HEAD
+```text
+strict-git-repo init [dir] [options]
 ```
 
-`check-commits.sh` 与本地 `commit-msg` hook 使用完全相同的规则，所以本地能过的提交在 CI 也能过。guard workflow 会在 PR 上运行它。
+| 选项 | 说明 |
+| --- | --- |
+| `--quick`、`--yes` | 使用推荐默认值，不提问 |
+| `--customize` | 询问完整工作流配置 |
+| `--workflow <name>` | `trunk`、`github-flow` 或 `custom` |
+| `--branch <name>` | 指定发布主分支 |
+| `--create-branch` | 分支不存在时创建 |
+| `--version <x.y.z>` | 指定初始版本基线 |
+| `--allow-direct-push` | 允许直接推送到发布分支 |
+| `--pull-request-only` | 策略上要求走 PR |
+| `--merge-strategy <name>` | `squash`、`merge` 或 `rebase` |
+| `--force` | 替换内容不同的生成类规则文件 |
+| `--dry-run` | 只展示计划，不写入 |
 
-## 与其他工具的关系
+不带参数运行 `strict-git-repo` 会输出帮助。
 
-这是一个初始化器和编排层，不替代专业工具：
+## 防护层
 
-- **Hooks**：生成的是纯 shell，不依赖 Node、Python 或包管理器。如果你已经在用 `husky`、`pre-commit`、`lefthook`，继续用；我们会备份已有 hook，而不是删除。
-- **提交校验**：内置检查刻意保持简单。需要自定义规则时，接入 `commitlint` 并让 `commit-msg` hook 调用它。
-- **发版**：`release.sh` 是本地优先。`release-please` 和 `changesets` 是 PR 驱动；如果采用它们，可以保留本工具做仓库初始化，关闭本地发版步骤。
-- **版本文件**：`.version-sync.json` 对应 `standard-version` 的 `packageFiles`/`bumpFiles`，以及 `commitizen` 的 `version_files`。
+| 层 | 保护内容 |
+| --- | --- |
+| `commit-msg` | Conventional Commits 提交格式 |
+| `pre-commit` | 禁止手改 `VERSION` 或 `package.json` 版本；检查直接推送策略 |
+| `pre-push` | 禁止手动推送 tag；策略关闭时禁止直接推送发布分支 |
+| `guard.yml` | 版本格式、声明文件漂移、PR 标题、发布提交和 tag 祖先关系 |
+| `release.sh` | 一次版本计算、一个发布提交、一个附注 tag |
 
-随时可以检查和修复版本漂移：
+这些检查刻意保持精简。如果你已经在用 `husky`、`pre-commit`、`lefthook`、
+`commitlint`、`release-please` 或 `changesets`，可以继续使用。`strict-git-repo`
+扮演初始化器和策略层的角色，不替代所有专业工具。
+
+## Agent Skill
+
+从发布 tag 安装 skill：
 
 ```bash
-scripts/sync-version.sh --check        # 有漂移时退出码 1 并列出文件
-scripts/sync-version.sh --write 0.3.0  # 改写声明的文件
+npx skills add carleft/strict-git-repo@v0.2.3 -s strict-git-repo
 ```
 
-`release.sh` 会打印本次改写的文件并暂存；在交互式终端里会先暂停，方便运行 `git diff --cached` 复查，确认后再生成发布提交。自动化场景可设置 `RELEASE_REVIEW=0` 跳过暂停。
+skill 也随 npm 包一起发布：
 
-对已有规则文件的仓库再跑 `init` 就是升级：默认拒绝覆盖任何不同的文件，并提示加 `--force`。`--force` 会替换生成类文件（`GIT_RULES.md`、`.githooks/*`、workflow、`scripts/*` 和配置），但永远不会覆盖 `VERSION`、`.version-sync.json`、`CHANGELOG.md`、`AGENTS.md`。历史、remote、tag 和项目文件都会保留。
+```bash
+npm install -D strict-git-repo
+npx skills sync -y
+```
+
+然后让 Agent 用严格版本管理配置项目。Skill 会调用同一个初始化器，并在修改前读取 `GIT_RULES.md`。
+
+## 开发
+
+```bash
+npm test
+npm link
+```
+
+仓库自己的 hooks 和 CI 会执行与生成项目相同的规则。`npm test` 会在临时目录里跑完整测试。
+
+README 媒体存放在 [`docs/assets`](https://github.com/carleft/strict-git-repo/tree/main/docs/assets)。
+
+## 文档
+
+- [GIT_RULES.md](https://github.com/carleft/strict-git-repo/blob/main/GIT_RULES.md) — 生成到项目里的规则
+- [SKILL.md](https://github.com/carleft/strict-git-repo/blob/main/skills/strict-git-repo/SKILL.md) — Agent 使用说明
+- [CHANGELOG.md](https://github.com/carleft/strict-git-repo/blob/main/CHANGELOG.md) — 发布历史
+- [Releases](https://github.com/carleft/strict-git-repo/releases)
+- [Issues](https://github.com/carleft/strict-git-repo/issues)
 
 ## 环境要求
 
-Node 18+ 和 git。`gh` 可选，只用于创建 GitHub Release。
+Node 18+ 和 Git。`gh` 可选，用于创建 GitHub Release。
 
 ## License
 
