@@ -62,7 +62,7 @@ npx strict-git-repo init
 Pin a release:
 
 ```bash
-npx strict-git-repo@0.2.3 init
+npx strict-git-repo@0.3.0 init
 ```
 
 Or install the CLI globally:
@@ -75,7 +75,7 @@ strict-git-repo init
 Install from Git at a release tag:
 
 ```bash
-npm install -g github:carleft/strict-git-repo#v0.2.3
+npm install -g github:carleft/strict-git-repo#v0.3.0
 strict-git-repo init
 ```
 
@@ -260,7 +260,7 @@ for every specialized tool.
 Install the skill from a release tag:
 
 ```bash
-npx skills add carleft/strict-git-repo@v0.2.3 -s strict-git-repo
+npx skills add carleft/strict-git-repo@v0.3.0 -s strict-git-repo
 ```
 
 The skill ships inside the npm package too:

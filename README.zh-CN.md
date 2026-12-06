@@ -61,7 +61,7 @@ npx strict-git-repo init
 固定版本：
 
 ```bash
-npx strict-git-repo@0.2.3 init
+npx strict-git-repo@0.3.0 init
 ```
 
 或者全局安装：
@@ -74,7 +74,7 @@ strict-git-repo init
 从 Git tag 安装：
 
 ```bash
-npm install -g github:carleft/strict-git-repo#v0.2.3
+npm install -g github:carleft/strict-git-repo#v0.3.0
 strict-git-repo init
 ```
 
@@ -250,7 +250,7 @@ strict-git-repo init [dir] [options]
 从发布 tag 安装 skill：
 
 ```bash
-npx skills add carleft/strict-git-repo@v0.2.3 -s strict-git-repo
+npx skills add carleft/strict-git-repo@v0.3.0 -s strict-git-repo
 ```
 
 skill 也随 npm 包一起发布：

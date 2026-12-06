@@ -2,6 +2,13 @@
 
 <!-- releases -->
 
+## v0.3.0 - 2026-12-06
+
+### Features
+
+* support existing repositories and version sync (c3c1870)
+
+
 ## v0.2.3 - 2026-12-03
 
 Drop CLI flags, sync the skill version from the release script
