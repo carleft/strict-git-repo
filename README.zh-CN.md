@@ -31,24 +31,24 @@
 
 <p align="center"><sub>17 秒演示 · 点击图片打开 MP4</sub></p>
 
-## 为什么需要它
+## 为什么需要 strict-git-repo
 
-AI agent 提交代码很快，也很快把仓库弄乱：随手改版本号、凭空打 tag、
-commit message 不按约定。只在 prompt 里叮嘱一句，迟早会被跳过。
+AI agent 提交代码很快，也经常把仓库弄乱：频繁改版本号、随意打 tag、
+分支管理混乱、commit message 不按约定。
 
-`strict-git-repo` 把流程落进仓库本身：`AGENTS.md` 告诉 agent 怎么提交、
-怎么开分支、怎么改版本、怎么发布；hooks 和 CI 拦下没照做的提交——包括
-agent 自己。
+`strict-git-repo` 把整个git工作流写入仓库本身：`AGENTS.md` 告诉 agent 怎么提交、
+怎么开分支、怎么改版本、怎么发布。hooks 和 CI 强制检查，不符合流程的提交/改动
+会被直接拒绝。
 
 | | |
 | --- | --- |
-| **AGENTS.md 说清流程** | 一条命令生成 `AGENTS.md` 和 `GIT_RULES.md`，agent 知道怎么提交、怎么开分支、怎么发版。 |
-| **不靠自觉，靠拦截** | `commit-msg`、`pre-commit`、`pre-push` 和 CI 拦下格式不对的提交、手改的版本号和手打的 tag。 |
-| **版本只在发布时变** | `VERSION` 只能通过 `scripts/release.sh` 变化，所有声明的清单文件跟着它走。 |
+| **一键生成规则文件** | 一条命令生成 `AGENTS.md` 和 `GIT_RULES.md`，agent 知道怎么提交、怎么开分支、怎么发版。 |
+| **提交强制检查** | `commit-msg`、`pre-commit`、`pre-push` 和 CI 检查提交格式、版本号和 tag，不合格就拒绝。 |
+| **发布脚本管理版本号** | `VERSION` 只能通过 `scripts/release.sh` 变化，所有声明的清单文件跟着它走。 |
 | **兼容已有项目** | 保留历史、remote、tag、README、changelog 和项目文件。规则文件冲突时会在写入前停止。 |
 | **跨语言版本同步** | 一份 manifest 同步 JSON、TOML、YAML、XML、INI、Gradle、纯文本 `VERSION`、README 安装示例和标记行。 |
 | **默认交互式** | 在终端里选择开发模式、发布主分支、版本基线、推送策略和合并策略。 |
-| **保持简单** | hooks 和发布脚本都是普通 shell，除 Node 和 Git 外没有运行时依赖。 |
+| **没有额外依赖** | hooks 和发布脚本都是普通 shell，只要 Node 和 Git。 |
 
 ## 快速开始
 
@@ -238,7 +238,7 @@ strict-git-repo init [dir] [options]
 | `guard.yml` | 版本格式、声明文件漂移、PR 标题、发布提交和 tag 祖先关系 |
 | `release.sh` | 一次版本计算、一个发布提交、一个附注 tag |
 
-这一层不依赖 agent 读过任何东西：每次提交都会触发 hook，每次 push 和 PR
+这一层不看 agent 有没有读过规则：每次提交都会触发 hook，每次 push 和 PR
 都会跑 CI。
 
 这些检查刻意保持精简。如果你已经在用 `husky`、`pre-commit`、`lefthook`、

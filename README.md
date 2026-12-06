@@ -33,23 +33,23 @@
 
 ## Why strict-git-repo
 
-Coding agents commit fast, and they commit wrong: versions bumped on a whim,
-tags from nowhere, commit messages that ignore the convention. A rule that only
-lives in a prompt gets skipped eventually.
+Coding agents commit fast, and they often leave a mess: version numbers bumped
+constantly, tags created on a whim, branches drifting, commit messages that
+ignore the convention.
 
-`strict-git-repo` moves the workflow into the repo itself. `AGENTS.md` tells the
-agent how to commit, branch, bump versions and release; hooks and CI reject
-anything that doesn't follow it — including the agent.
+`strict-git-repo` writes the whole git workflow into the repo itself. `AGENTS.md`
+tells the agent how to commit, branch, bump versions and release. Hooks and CI
+enforce it: commits or changes that don't follow the workflow are rejected.
 
 | | |
 | --- | --- |
-| **AGENTS.md sets the workflow** | One command writes `AGENTS.md` and `GIT_RULES.md`, so any coding agent knows how to commit, branch and release. |
-| **Enforced, not suggested** | `commit-msg`, `pre-commit`, `pre-push` and CI reject malformed commits, hand-edited versions and hand-made tags. |
-| **Release-only versioning** | `VERSION` changes only through `scripts/release.sh`; every declared manifest follows it. |
+| **Rule files in one command** | One command writes `AGENTS.md` and `GIT_RULES.md`, so any coding agent knows how to commit, branch and release. |
+| **Commits are checked** | `commit-msg`, `pre-commit`, `pre-push` and CI check commit format, version changes and tags. Non-compliant commits are rejected. |
+| **Releases own the version** | `VERSION` changes only through `scripts/release.sh`; every declared manifest follows it. |
 | **Safe for existing projects** | Preserve history, remotes, tags, README, changelog and project files. Governance-file conflicts stop before anything is written. |
 | **Language-agnostic sync** | JSON, TOML, YAML, XML, INI, Gradle, plain `VERSION`, README pins and marker lines, from one manifest. |
 | **Interactive by default** | Pick a workflow, release branch, version baseline, push policy and merge strategy in a guided terminal UI. |
-| **Small by design** | Plain shell hooks and scripts, no runtime dependency beyond Node and Git. |
+| **No extra dependencies** | Plain shell hooks and scripts; nothing beyond Node and Git. |
 
 ## Quick start
 
@@ -247,8 +247,8 @@ Run `strict-git-repo` without arguments to print help.
 | `guard.yml` | Version shape, declared version drift, PR titles, release commits and tag ancestry |
 | `release.sh` | One version calculation, one release commit, one annotated tag |
 
-This is the layer that doesn't depend on the agent reading anything: the hook
-fires on every commit, CI runs on every push and pull request.
+This layer doesn't depend on whether the agent has read the rules: the hook
+fires on every commit, and CI runs on every push and pull request.
 
 These checks are intentionally small. If you already use `husky`, `pre-commit`,
 `lefthook`, `commitlint`, `release-please` or `changesets`, keep them where they
