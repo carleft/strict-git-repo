@@ -1,7 +1,7 @@
 {
   "name": "strict-git-repo",
   "version": "0.3.0",
-  "description": "Set up a git workflow built for AI coding agents: AGENTS.md guidance, plus hooks and CI that enforce it.",
+  "description": "Server-side Git guardrails and a doctor for coding agents.",
   "type": "module",
   "bin": {
     "strict-git-repo": "skills/strict-git-repo/bin/strict-git-repo.mjs"
@@ -27,10 +27,9 @@
   },
   "keywords": [
     "git",
-    "scaffold",
-    "semver",
+    "guardrails",
+    "branch-protection",
     "conventional-commits",
-    "github-flow",
     "release"
   ],
   "license": "MIT",

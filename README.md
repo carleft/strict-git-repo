@@ -1,301 +1,139 @@
 <h1 align="center">strict-git-repo</h1>
 
-<p align="center"><strong>A git workflow built for agents.</strong></p>
-
-<p align="center">
-  Set up your project with a git workflow made for agent-driven development.
-</p>
+<p align="center"><strong>Server-side Git guardrails and a doctor for coding agents.</strong></p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/strict-git-repo"><img alt="npm version" src="https://img.shields.io/npm/v/strict-git-repo?color=0891b2&label=npm"></a>
-  <a href="https://www.npmjs.com/package/strict-git-repo"><img alt="npm downloads" src="https://img.shields.io/npm/dm/strict-git-repo?color=0891b2"></a>
-  <a href="https://github.com/carleft/strict-git-repo/actions/workflows/guard.yml"><img alt="CI" src="https://github.com/carleft/strict-git-repo/actions/workflows/guard.yml/badge.svg"></a>
+  <a href="https://github.com/carleft/strict-git-repo/actions/workflows/guard.yml"><img alt="guard" src="https://github.com/carleft/strict-git-repo/actions/workflows/guard.yml/badge.svg"></a>
   <a href="https://github.com/carleft/strict-git-repo/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/github/license/carleft/strict-git-repo"></a>
-  <a href="https://github.com/carleft/strict-git-repo/blob/main/package.json"><img alt="node" src="https://img.shields.io/node/v/strict-git-repo"></a>
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> |
   <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/overview.png" alt="strict-git-repo at a glance: one command, AGENTS.md guidance, hooks and CI enforcement" width="900">
+  <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/guard-flow.svg" alt="init writes guard.yml, CODEOWNERS, and an AGENTS.md block; GitHub runs the guard; branch protection blocks the merge" width="960">
 </p>
 
-<p align="center">
-  <a href="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/init-demo.mp4">
-    <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/init-demo.gif" alt="strict-git-repo interactive initialization" width="860">
-  </a>
-</p>
+`strict-git-repo` writes three files into a repository, runs the checks in GitHub
+Actions, and tells you whether the result is actually enforced. It does not
+install local hooks.
 
-<p align="center"><sub>17-second demo · click the image to open the MP4</sub></p>
+## What it blocks
 
-## Why strict-git-repo
+| Agent behavior | Where it is caught | Adversarial test |
+| --- | --- | --- |
+| Edits a version field in `VERSION`, `package.json`, `package-lock.json`, `pyproject.toml`, or `Cargo.toml` outside `chore(release): vX.Y.Z` | `guard.yml` and `strict-git-repo check` | `check rejects a hand-edited version`, `check rejects a non-release VERSION change` |
+| Creates a tag that does not point at a release commit reachable from main | `guard.yml` and `strict-git-repo check --tag` | `check rejects a tag on a non-release commit`, `check rejects a tag that does not match version fields` |
+| Weakens `guard.yml`, `CODEOWNERS`, or the `AGENTS.md` block | `strict-git-repo check`, `doctor`, and CODEOWNERS review | `check rejects guard.yml drift`, `check rejects CODEOWNERS drift`, `check rejects AGENTS.md block drift` |
+| Opens a PR with a non-Conventional title, or commits a non-Conventional subject | `guard.yml` and `strict-git-repo check` | `check rejects a non-Conventional commit`, `check rejects a non-Conventional PR title` |
+| Merges any of the above without review | GitHub branch protection requiring the `guard` check and CODEOWNERS | `doctor reports NOT-ENFORCED without branch protection` |
 
-Coding agents commit fast, and they often leave a mess: version numbers bumped
-constantly, tags created on a whim, branches drifting, commit messages that
-ignore the convention.
-
-`strict-git-repo` writes the whole git workflow into the repo itself. `AGENTS.md`
-tells the agent how to commit, branch, bump versions and release. Hooks and CI
-enforce it: commits or changes that don't follow the workflow are rejected.
-
-| | |
-| --- | --- |
-| **Rule files in one command** | One command writes `AGENTS.md` and `GIT_RULES.md`, so any coding agent knows how to commit, branch and release. |
-| **Commits are checked** | `commit-msg`, `pre-commit`, `pre-push` and CI check commit format, version changes and tags. Non-compliant commits are rejected. |
-| **Releases own the version** | `VERSION` changes only through `scripts/release.sh`; every declared manifest follows it. |
-| **Safe for existing projects** | Preserve history, remotes, tags, README, changelog and project files. Governance-file conflicts stop before anything is written. |
-| **Language-agnostic sync** | JSON, TOML, YAML, XML, INI, Gradle, plain `VERSION`, README pins and marker lines, from one manifest. |
-| **Interactive by default** | Pick a workflow, release branch, version baseline, push policy and merge strategy in a guided terminal UI. |
-| **No extra dependencies** | Plain shell hooks and scripts; nothing beyond Node and Git. |
+Each guard rule has a mutation check: the test disables that one rule in the
+checker and asserts the case flips from red to green. If the rule is not
+load-bearing, `npm test` fails.
 
 ## Quick start
-
-Run it without installing:
 
 ```bash
 npx strict-git-repo init
 ```
 
-Pin a release:
-
-```bash
-npx strict-git-repo@0.3.0 init
-```
-
-Or install the CLI globally:
-
-```bash
-npm install -g strict-git-repo
-strict-git-repo init
-```
-
-Install from Git at a release tag:
-
-```bash
-npm install -g github:carleft/strict-git-repo#v0.3.0
-strict-git-repo init
-```
-
-All forms configure the current directory in place. Pass a directory to create
-or configure it instead:
-
-```bash
-strict-git-repo init my-project
-```
-
-Non-interactive environments use Quick setup. Add `--quick` explicitly when you
-want the recommended defaults without prompts.
-
-## How it works
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/workflow.png" alt="strict-git-repo init, commit and release workflow" width="100%">
-</p>
-
-Three stages, one policy:
-
-1. **Initialize.** Choose a branch model, release branch and version baseline. Existing project files stay intact.
-2. **Commit.** Use Conventional Commits directly or through short-lived branches and pull requests, depending on the selected workflow.
-3. **Release.** `scripts/release.sh` computes the next version once, syncs every declared file, writes the changelog, creates the release commit and tags it.
-
-## Workflows
-
-| Preset | Best for | Defaults |
-| --- | --- | --- |
-| **Trunk-Based + Release Tags** | Small teams and fast iteration | Direct commits and pushes allowed; squash merges |
-| **GitHub Flow + Release Tags** | Protected branches and PR review | Pull requests required; squash merges |
-| **Custom** | Existing branch or merge conventions | Choose push policy and merge strategy independently |
-
-Existing repositories keep their release branch name. A missing branch is
-validated as soon as it is entered and can be created in place.
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/workflow-presets.png" alt="Workflow presets: trunk-based, GitHub Flow, and custom branch shapes" width="100%">
-</p>
-
-## What `init` creates
+`init` detects the main branch and GitHub owner, writes exactly three files, and
+then runs `doctor`:
 
 ```text
-your-repo/
-├── .githooks/
-│   ├── commit-msg
-│   ├── pre-commit
-│   └── pre-push
-├── .github/workflows/guard.yml
-├── .strict-git-repo.conf
-├── .version-sync.json
-├── AGENTS.md
-├── CHANGELOG.md
-├── GIT_RULES.md
-├── VERSION
-└── scripts/
-    ├── changelog.sh
-    ├── check-commits.sh
-    ├── release.sh
-    ├── setup-hooks.sh
-    ├── sync-version.mjs
-    └── sync-version.sh
+.github/workflows/guard.yml
+.github/CODEOWNERS
+AGENTS.md                  # one marked block; existing content is preserved
 ```
 
-`strict-git-repo` deliberately does **not** generate a `README.md`. It is a Git
-workflow tool, not a project boilerplate generator.
+It does not create `VERSION`, `CHANGELOG.md`, `scripts/`, `.githooks/`, or
+`GIT_RULES.md`, and it does not overwrite an existing `guard.yml` unless you
+pass `--force`.
 
-Existing `.gitignore`, `.gitattributes`, `CHANGELOG.md` and `AGENTS.md` files are
-preserved. Existing Git history, remotes and tags are never rewritten.
-
-## Release flow
+Set the CODEOWNERS owner explicitly when the remote owner is not the right
+reviewer:
 
 ```bash
-# Commit normally
-git commit -m "feat: add billing"
-
-# Create a release
-scripts/release.sh minor "billing"
+npx strict-git-repo init --owner @acme/maintainers
 ```
 
-The release script:
+| Option | Effect |
+| --- | --- |
+| `--owner <@handle>` | Set the CODEOWNERS reviewer instead of using the remote owner. |
+| `--branch <name>` | Select and protect this branch instead of the detected main branch. |
+| `--quick`, `--yes` | Use detected defaults without prompts. |
+| `--protect` | Configure branch protection without asking; still requires `gh` admin access. |
+| `--dry-run` | Show the three files without writing. |
+| `--force` | Replace a differing `guard.yml`. |
 
-- refuses to run off the configured release branch, on a dirty tree, out of sync
-  with its remote, or when the target tag already exists
-- computes the next version once and passes that value to every version adapter
-- commits `chore(release): vX.Y.Z` and creates an annotated `vX.Y.Z` tag
-- stages the changed files and, in an interactive terminal, pauses so you can
-  inspect `git diff --cached` before the release commit is created
-- falls back to a `release/vX.Y.Z` branch and PR instructions when direct pushes
-  are disabled or the branch is protected
+If `gh` is installed and you have admin access, `init` asks before changing
+branch protection. In a non-interactive run it never writes to GitHub unless
+you pass `--protect`.
 
-Set `RELEASE_REVIEW=0` to skip the interactive review pause in automation.
+## Doctor
 
-## Version sync
-
-`VERSION` is the source of truth. `scripts/sync-version.sh` updates the files
-declared in `.version-sync.json`:
-
-```json
-{
-  "files": [
-    { "path": "VERSION", "type": "plain" },
-    { "path": "package.json", "type": "json" },
-    { "path": "pyproject.toml", "type": "toml", "section": "project" },
-    { "path": "pom.xml", "type": "xml", "depth": 1 },
-    { "path": "README.md", "type": "npm-pin", "names": ["my-package"] }
-  ]
-}
-```
-
-| Type | Typical files | Notes |
-| --- | --- | --- |
-| `plain` | `VERSION` | Writes the version with a trailing newline |
-| `json` | `package.json`, `package-lock.json`, `composer.json` | Optional `pointers`; formatting is preserved |
-| `toml` | `pyproject.toml`, `Cargo.toml` | Targets one `section` and `key` |
-| `yaml` | `pubspec.yaml`, `Chart.yaml` | Keeps a `+build` suffix |
-| `xml` | `pom.xml`, `*.csproj`, `*.props` | Matches `<version>` at a given depth |
-| `ini` | `setup.cfg`, `tox.ini` | Targets one `section` |
-| `gradle` | `build.gradle`, `build.gradle.kts` | Rewrites the `version` declaration |
-| `marker` | Any text file | Replaces a version on a line marked `x-sync-version` |
-| `npm-pin` | READMEs | Updates `pkg@1.2.3` and `pkg#v1.2.3` for declared names only |
-
-The manifest is user-owned and never overwritten by `init`. Remove an entry to
-stop syncing a file; add one when you introduce a new version source.
-
-For files without a structured manifest, annotate the version line:
-
-```yaml
-image: ghcr.io/acme/app:1.2.3  # x-sync-version
-```
-
-```markdown
-<!-- x-sync-version-start -->
-Install v1.2.3
-<!-- x-sync-version-end -->
-```
-
-The `x-release-please-version` marker is accepted as well.
-
-## CLI
+`doctor` is read-only. It reports `ENFORCED`, `NOT-ENFORCED`, or `UNKNOWN` for
+branch protection, CODEOWNERS coverage, and the live guard workflow. It exits
+non-zero when anything is `NOT-ENFORCED`.
 
 ```text
-strict-git-repo init [dir] [options]
+$ npx strict-git-repo doctor
+strict-git-repo doctor
+repo              carleft/strict-git-repo (main)
+branch protection NOT-ENFORCED  branch protection is off
+CODEOWNERS        ENFORCED      guard.yml, CODEOWNERS, AGENTS.md
+guard workflow    NOT-ENFORCED  remote guard.yml differs from this checkout
 ```
 
-| Option | Description |
-| --- | --- |
-| `--quick`, `--yes` | Use recommended defaults without prompts |
-| `--customize` | Ask about workflow settings |
-| `--workflow <name>` | `trunk`, `github-flow` or `custom` |
-| `--branch <name>` | Select the release main branch |
-| `--create-branch` | Create the selected branch if it does not exist |
-| `--version <x.y.z>` | Set the initial version baseline |
-| `--allow-direct-push` | Allow direct pushes to the release branch |
-| `--pull-request-only` | Require pull requests by policy |
-| `--merge-strategy <name>` | `squash`, `merge` or `rebase` |
-| `--force` | Replace generated rule files when they differ |
-| `--dry-run` | Show the plan without writing anything |
-
-Run `strict-git-repo` without arguments to print help.
-
-## Guardrails
-
-| Layer | What it protects |
-| --- | --- |
-| `commit-msg` | Conventional Commit subjects |
-| `pre-commit` | No hand-edited `VERSION` or `package.json` version changes; optional direct-push policy |
-| `pre-push` | Manual tag pushes and direct pushes when the policy disables them |
-| `guard.yml` | Version shape, declared version drift, PR titles, release commits and tag ancestry |
-| `release.sh` | One version calculation, one release commit, one annotated tag |
-
-This layer doesn't depend on whether the agent has read the rules: the hook
-fires on every commit, and CI runs on every push and pull request.
-
-These checks are intentionally small. If you already use `husky`, `pre-commit`,
-`lefthook`, `commitlint`, `release-please` or `changesets`, keep them where they
-fit. `strict-git-repo` acts as the initializer and policy layer, not a replacement
-for every specialized tool.
-
-## Agent skill
-
-Install the skill from a release tag:
+## Check, release, migrate
 
 ```bash
-npx skills add carleft/strict-git-repo@v0.3.0 -s strict-git-repo
+npx strict-git-repo check --base origin/main
+npx strict-git-repo check --pr-title "feat: add billing"
+npx strict-git-repo check --tag v1.2.3
+
+npx strict-git-repo release patch        # local commit + annotated tag; never pushes
+npx strict-git-repo migrate --dry-run    # remove the old scaffold, write the three files
 ```
 
-The skill ships inside the npm package too:
+`release` updates only the version fields it knows: `VERSION` (including
+`skills/*/VERSION` when present), `package.json`, `package-lock.json`,
+`[project]` in `pyproject.toml`, and `[package]` in `Cargo.toml`. It refuses a
+dirty tree or detached HEAD, requires the new version to increase, and leaves
+pushing to you.
 
-```bash
-npm install -D strict-git-repo
-npx skills sync -y
-```
+## Manual branch protection
 
-Then ask an agent to configure a project with strict versioning. The skill runs
-the same scaffolder and reads `GIT_RULES.md` before making changes.
+When `gh` is missing or lacks permission, `init` prints this checklist and marks
+the repository **NOT ENFORCED**:
 
-## Development
+1. Settings → Branches → Add a branch protection rule for the main branch.
+2. Require a pull request before merging.
+3. Require 1 approval and enable **Require review from Code Owners**.
+4. Require the status check named `guard` and require branches to be up to date.
+5. Disallow force pushes and deletions.
+6. Include administrators.
 
-```bash
-npm test
-npm link
-```
+## Known limitations
 
-The repository's own hooks and CI enforce the same rules the tool generates.
-`npm test` runs the full suite in temporary directories.
-
-README media is stored in [`docs/assets`](https://github.com/carleft/strict-git-repo/tree/main/docs/assets).
-
-## Documentation
-
-- [GIT_RULES.md](https://github.com/carleft/strict-git-repo/blob/main/GIT_RULES.md) — the policy generated into projects
-- [SKILL.md](https://github.com/carleft/strict-git-repo/blob/main/skills/strict-git-repo/SKILL.md) — agent-facing usage
-- [CHANGELOG.md](https://github.com/carleft/strict-git-repo/blob/main/CHANGELOG.md) — release history
-- [Releases](https://github.com/carleft/strict-git-repo/releases)
-- [Issues](https://github.com/carleft/strict-git-repo/issues)
-
-## Requirements
-
-Node 18+ and Git. `gh` is optional and used for GitHub release creation.
+- Without branch protection, the guard is advisory. `doctor` reports
+  `NOT-ENFORCED` instead of pretending otherwise.
+- CODEOWNERS review needs a second reviewer; a solo maintainer cannot approve
+  their own PR.
+- There are no local hooks. `--no-verify` has nothing to bypass, but nothing is
+  rejected before the push either.
+- Version adapters are limited to `json`, `toml`, and `plain`. YAML, XML, INI,
+  Gradle, marker lines, and README pins are not updated.
+- TOML support targets `[project]` in `pyproject.toml` and `[package]` in
+  `Cargo.toml`; other TOML layouts are not tracked.
+- The guard runs on GitHub Actions. Other Git hosts need an equivalent CI job
+  and their own branch protection.
+- `guard.yml` is pinned to the CLI release that wrote it; after upgrading, run
+  `npx strict-git-repo init --force` to refresh it.
+- Requires Node 18+ and Git. `gh` is optional and used only for setup and doctor.
 
 ## License
 

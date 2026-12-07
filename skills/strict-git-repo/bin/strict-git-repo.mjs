@@ -1,50 +1,65 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
-import { confirm, isInteractive, select, text } from "../lib/prompt.mjs";
+import { confirm, isInteractive, text } from "../lib/prompt.mjs";
+import { renderGuardWorkflow } from "../lib/guard-template.mjs";
+import { runChecks } from "../lib/guard-checks.mjs";
 import {
-  getBranchState,
-  getInitDefaults,
-  init,
-  isVersion,
-  MERGE_STRATEGIES,
-  planInit,
-  preflight,
-  resolveWorkflow,
-  versionBaselineError,
-  WORKFLOW_NAMES,
-  WORKFLOW_PRESETS,
-} from "../lib/scaffold.mjs";
-import { blank, clearScreen, error, intro, kv, outro, section, success } from "../lib/ui.mjs";
+  configureBranchProtection,
+  mainBranch,
+  manualChecklist,
+  repoSlug,
+  runDoctor,
+} from "../lib/doctor.mjs";
+import { getDefaults, init, migrate, planInit, planMigrate, preflight } from "../lib/scaffold.mjs";
+import { planRelease, release } from "../lib/release.mjs";
+import { blank, error, section } from "../lib/ui.mjs";
 
-const HELP = `strict-git-repo — configure a Git repo with strict versioning
+const HELP = `strict-git-repo — server-side git guardrails for coding agents
 
 Usage:
   strict-git-repo init [dir] [options]
+  strict-git-repo check [options]
+  strict-git-repo release [patch|minor|major|x.y.z] [options]
+  strict-git-repo doctor [--json]
+  strict-git-repo migrate [dir] [options]
 
-Without [dir], the current directory is configured in place. Existing project files are preserved.
+init writes exactly three files:
+  .github/workflows/guard.yml
+  .github/CODEOWNERS
+  AGENTS.md (one managed block; the rest of the file is preserved)
 
-Options:
-  --quick, --yes          use recommended defaults without prompts
-  --customize             ask about repository workflow settings
-  --workflow <name>       trunk, github-flow, or custom
-  --branch <name>         select the release main branch
-  --create-branch         create the selected branch when it does not exist
-  --version <x.y.z>       set the initial version baseline
-  --allow-direct-push     allow direct pushes to the release branch
-  --pull-request-only     require PRs by policy (GitHub protection is separate)
-  --merge-strategy <name> select squash, merge, or rebase
-  --force                 replace generated rule files when they differ
-  --dry-run               show what would change without writing anything
-  -h, --help              show this help
-  -V, --version           show the tool version
+init options:
+  --owner <@handle>       CODEOWNERS owner (default: GitHub remote owner)
+  --branch <name>         main branch (default: remote default, main, or master)
+  --force                 replace a differing guard.yml
+  --dry-run               show the plan without writing
+  --quick, --yes          use detected defaults without prompts
+  --protect               configure GitHub branch protection without asking
 
-Managed files include:
-  - Trunk-Based or GitHub Flow, with release tags on one main branch
-  - VERSION as the single source of truth
-  - Conventional Commits, release-only version and tag guards
-  - a GitHub Actions guard workflow, plus AGENTS.md and GIT_RULES.md
+check options:
+  --base <ref>            inspect BASE..HEAD (default: HEAD^..HEAD)
+  --range <a..b>          inspect an explicit revision range
+  --pr-title <title>      validate a pull request title
+  --tag <name>            validate a release tag
+  --json                  print machine-readable output
+
+release options:
+  --dry-run               show version files without changing them
+  --no-tag                create the release commit without a tag
+
+migrate options:
+  --dry-run               show files to remove and write
+  --force                 remove legacy files that no longer look generated
+
+doctor:
+  Read-only. Reports ENFORCED, NOT-ENFORCED, or UNKNOWN for branch protection,
+  CODEOWNERS, and the guard workflow. Exits non-zero when anything is NOT-ENFORCED.
+
+Requires Node 18+ and Git. gh is optional; init uses it only for branch protection.
 `;
+
+const argv = process.argv.slice(2);
+const command = argv[0];
 
 function die(message) {
   error(message);
@@ -59,8 +74,247 @@ function toolVersion() {
   }
 }
 
-const argv = process.argv.slice(2);
-const command = argv[0];
+function valueAfter(flag, index) {
+  const value = argv[index + 1];
+  if (!value || value.startsWith("--")) die(`${flag} requires a value`);
+  return value;
+}
+
+function parseDirAndOptions(start) {
+  let dir = null;
+  const options = {};
+  for (let index = start; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg.startsWith("-")) {
+      if (arg === "--quick" || arg === "--yes") options.quick = true;
+      else if (arg === "--owner") {
+        options.owner = valueAfter(arg, index);
+        index += 1;
+      } else if (arg === "--branch") {
+        options.branch = valueAfter(arg, index);
+        index += 1;
+      } else if (arg === "--force") options.force = true;
+      else if (arg === "--dry-run") options.dryRun = true;
+      else if (arg === "--protect") options.protect = true;
+      else if (arg === "-h" || arg === "--help") {
+        console.log(HELP);
+        process.exit(0);
+      } else die(`unknown option "${arg}"`);
+    } else if (!dir) {
+      dir = arg;
+    } else {
+      die(`unexpected argument "${arg}"`);
+    }
+  }
+  return { dir, options };
+}
+
+function printPlan(plan) {
+  console.log(`target  ${plan.target}`);
+  console.log(`branch  ${plan.branch}`);
+  console.log(`owner   ${plan.owner}`);
+  for (const file of plan.files) console.log(`  ${file.status.padEnd(9)} ${file.path}`);
+  for (const entry of plan.removals ?? []) console.log(`  ${"remove".padEnd(9)} ${entry.path}`);
+}
+
+async function askOwner(fallback) {
+  return text({
+    message: "CODEOWNERS owner",
+    initial: fallback,
+    required: true,
+    hint: "A GitHub user or team, for example @carleft or @acme/maintainers.",
+    validate: (value) => (/^@[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value)
+      ? null
+      : "Use @handle or @org/team."),
+  });
+}
+
+async function commandInit() {
+  const { dir, options } = parseDirAndOptions(1);
+  const targetArg = dir ?? ".";
+  const interactive = isInteractive();
+  const pre = preflight(targetArg);
+  if (pre.problems.length) {
+    for (const problem of pre.problems) error(problem.message);
+    process.exit(1);
+  }
+  if (pre.legacy.length > 0) {
+    die(`legacy files detected (${pre.legacy.map((entry) => entry.path).join(", ")}); run strict-git-repo migrate --dry-run first`);
+  }
+  const defaults = getDefaults(targetArg);
+  let owner = options.owner ?? defaults.owner;
+  if (!options.owner && interactive && owner === "@owner") {
+    owner = await askOwner("@");
+  }
+  const plan = planInit(targetArg, {
+    owner,
+    branch: options.branch ?? defaults.branch,
+    force: options.force,
+  });
+  if (plan.conflicts.length > 0 && !options.force) {
+    die(`existing guard.yml differs; review it, then pass --force to replace: ${plan.conflicts.join(", ")}`);
+  }
+  if (options.dryRun) {
+    printPlan(plan);
+    if (owner === "@owner") console.log("warning: CODEOWNERS uses @owner; doctor will report it as a placeholder");
+    return 0;
+  }
+  if (interactive && !options.quick) {
+    blank();
+    section("Plan");
+    printPlan(plan);
+    blank();
+    const write = await confirm({ message: "Write these files?", initial: true });
+    if (!write) {
+      console.log("cancelled; nothing was written");
+      return 0;
+    }
+  }
+  const result = init(targetArg, { owner, branch: plan.branch, force: options.force });
+  console.log(`configured ${result.target}`);
+  for (const file of result.files) console.log(`  ${file.status.padEnd(9)} ${file.path}`);
+  if (owner === "@owner") {
+    console.log("warning: CODEOWNERS uses @owner; replace it before relying on CODEOWNERS review");
+  }
+  blank();
+  const doctor = runDoctor({ cwd: result.target, branch: plan.branch });
+  const slug = repoSlug(result.target);
+  if (doctor.branchProtection.status !== "ENFORCED") {
+    blank();
+    let configure = options.protect === true;
+    if (!configure && interactive && slug && doctor.branchProtection.status === "NOT-ENFORCED") {
+      configure = await confirm({
+        message: "Configure GitHub branch protection now? This writes to the remote.",
+        initial: false,
+      });
+    }
+    if (configure) {
+      const done = configureBranchProtection(slug, plan.branch);
+      if (!done.ok) {
+        console.error(`branch protection failed: ${done.message}`);
+        for (const line of manualChecklist(slug, plan.branch)) console.error(line);
+        return 1;
+      }
+      console.log("branch protection updated; re-running doctor");
+      blank();
+      const after = runDoctor({ cwd: result.target, branch: plan.branch });
+      return after.exitCode;
+    }
+    for (const line of manualChecklist(slug, plan.branch)) console.log(line);
+  }
+  return 0;
+}
+
+function commandCheck() {
+  const options = {};
+  for (let index = 1; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--base") {
+      options.base = valueAfter(arg, index);
+      index += 1;
+    } else if (arg === "--range") {
+      options.range = valueAfter(arg, index);
+      index += 1;
+    } else if (arg === "--pr-title") {
+      options.prTitle = valueAfter(arg, index);
+      index += 1;
+    } else if (arg === "--tag") {
+      options.tag = valueAfter(arg, index);
+      index += 1;
+    } else if (arg === "--json") {
+      options.json = true;
+    } else if (arg === "-h" || arg === "--help") {
+      console.log(HELP);
+      process.exit(0);
+    } else {
+      die(`unknown option "${arg}"`);
+    }
+  }
+  const cwd = process.cwd();
+  let base = options.base;
+  let head = "HEAD";
+  if (options.range) {
+    const [from, to] = options.range.split("..");
+    if (!from || !to) die("--range must look like BASE..HEAD");
+    base = from;
+    head = to;
+  }
+  const env = {
+    ...process.env,
+    EVENT: options.tag ? "tag" : options.prTitle ? "pull_request" : "push",
+    REF_TYPE: options.tag ? "tag" : "",
+    TAG: options.tag,
+    PR_TITLE: options.prTitle,
+    BASE_SHA: base,
+    HEAD_SHA: head,
+    MAIN_BRANCH: mainBranch(cwd),
+  };
+  const failures = runChecks({ cwd, env, canonicalGuard: renderGuardWorkflow() });
+  if (options.json) {
+    console.log(JSON.stringify({ ok: failures.length === 0, failures }, null, 2));
+  } else if (failures.length === 0) {
+    console.log("check: ok");
+  } else {
+    for (const failure of failures) console.error(`check: ${failure.rule}: ${failure.message}`);
+  }
+  return failures.length === 0 ? 0 : 1;
+}
+
+function commandRelease() {
+  let bump = "patch";
+  const options = {};
+  const positional = [];
+  for (let index = 1; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--dry-run") options.dryRun = true;
+    else if (arg === "--no-tag") options.noTag = true;
+    else if (arg === "-h" || arg === "--help") {
+      console.log(HELP);
+      process.exit(0);
+    } else if (arg.startsWith("-")) die(`unknown option "${arg}"`);
+    else positional.push(arg);
+  }
+  if (positional.length > 1) die("release takes one bump: patch, minor, major, or x.y.z");
+  if (positional[0]) bump = positional[0];
+  const plan = planRelease({ cwd: process.cwd(), bump });
+  console.log(`release ${plan.current ?? "0.0.0"} -> ${plan.next} on ${plan.branch || "detached HEAD"}`);
+  for (const rule of plan.rules) console.log(`  version ${rule.path}`);
+  if (options.dryRun) {
+    console.log("dry run; nothing was written");
+    return 0;
+  }
+  const result = release({ cwd: process.cwd(), bump, noTag: options.noTag });
+  console.log(`committed chore(release): v${result.next}`);
+  if (!options.noTag) console.log(`tagged v${result.next}`);
+  console.log("not pushed; review the commit, then push the branch and tag yourself");
+  return 0;
+}
+
+function commandDoctor() {
+  const json = argv.includes("--json");
+  const unknown = argv.filter((arg) => arg !== "doctor" && arg !== "--json");
+  if (unknown.length > 0) die(`unknown option "${unknown[0]}"`);
+  const result = runDoctor({ cwd: process.cwd(), json });
+  return result.exitCode;
+}
+
+function commandMigrate() {
+  const { dir, options } = parseDirAndOptions(1);
+  const targetArg = dir ?? ".";
+  const plan = planMigrate(targetArg, options);
+  if (plan.conflicts.length > 0) {
+    die(`existing guard.yml differs; review it, then pass --force: ${plan.conflicts.join(", ")}`);
+  }
+  if (options.dryRun) {
+    printPlan(plan);
+    console.log("dry run; nothing was written");
+    return 0;
+  }
+  const result = migrate(targetArg, options);
+  printPlan(result);
+  console.log("migrated; run strict-git-repo doctor, then commit the three files");
+  return 0;
+}
 
 if (!command || command === "-h" || command === "--help") {
   console.log(HELP);
@@ -72,451 +326,17 @@ if (command === "-V" || command === "--version") {
   process.exit(0);
 }
 
-if (command !== "init") {
-  die(`unknown command "${command}" (try: strict-git-repo init [dir])`);
-}
-
-let dir = null;
-const options = { mode: null };
-
-function valueAfter(flag, index) {
-  const value = argv[index + 1];
-  if (!value || value.startsWith("--")) die(`${flag} requires a value`);
-  return value;
-}
-
-for (let i = 1; i < argv.length; i += 1) {
-  const arg = argv[i];
-  if (arg === "-h" || arg === "--help") {
-    console.log(HELP);
-    process.exit(0);
-  } else if (arg.startsWith("-")) {
-    if (arg === "--quick" || arg === "--yes") options.mode = "quick";
-    else if (arg === "--customize") options.mode = "customize";
-    else if (arg === "--workflow") {
-      options.workflow = valueAfter(arg, i);
-      if (!WORKFLOW_NAMES.includes(options.workflow)) die("workflow must be trunk, github-flow, or custom");
-      i += 1;
-    } else if (arg === "--branch") {
-      options.mainBranch = valueAfter(arg, i);
-      i += 1;
-    } else if (arg === "--create-branch") options.createBranch = true;
-    else if (arg === "--version") {
-      options.initialVersion = valueAfter(arg, i);
-      i += 1;
-    } else if (arg === "--allow-direct-push") options.allowDirectPush = true;
-    else if (arg === "--pull-request-only") options.allowDirectPush = false;
-    else if (arg === "--merge-strategy") {
-      options.mergeStrategy = valueAfter(arg, i);
-      if (!MERGE_STRATEGIES.includes(options.mergeStrategy)) die("merge strategy must be squash, merge, or rebase");
-      i += 1;
-    } else if (arg === "--force") {
-      options.force = true;
-    } else if (arg === "--dry-run") {
-      options.dryRun = true;
-    } else die(`unknown option "${arg}"`);
-  } else if (!dir) {
-    dir = arg;
-  } else {
-    die(`unexpected argument "${arg}"`);
-  }
-}
-
 try {
-  const targetArg = dir ?? ".";
-  const interactive = isInteractive();
-  const pre = preflight(targetArg);
-  if (pre.problems.length) {
-    if (interactive) {
-      blank();
-      section("Preflight");
-      for (const problem of pre.problems) {
-        kv("Blocked", problem.message);
-        for (const file of (problem.paths ?? []).slice(0, 10)) kv("File", file);
-        if ((problem.paths?.length ?? 0) > 10) kv("File", `...and ${problem.paths.length - 10} more`);
-      }
-      blank();
-      outro("Nothing was written. Fix the items above, then retry.");
-    } else {
-      for (const problem of pre.problems) {
-        error(problem.message);
-        for (const file of problem.paths ?? []) console.error(`  ${file}`);
-      }
-    }
-    process.exit(1);
-  }
-
-  const defaults = getInitDefaults(targetArg, options.mainBranch);
-  const hasOptionOverrides = Object.keys(options)
-    .some((key) => key !== "mode" && key !== "force" && key !== "dryRun");
-  const explicitQuick = options.mode === "quick";
-  let mode = options.mode ?? (interactive && !hasOptionOverrides ? null : "quick");
-
-  if (mode === "customize" && !interactive) {
-    die("--customize requires an interactive terminal; use explicit options with --quick instead");
-  }
-
-  const askVersion = (label, fallback, branch) => text({
-    message: label,
-    initial: fallback,
-    required: true,
-    hint: "Stable MAJOR.MINOR.PATCH, for example 0.0.0 or 1.2.3.",
-    validate: (value) => {
-      if (!isVersion(value)) return "Use MAJOR.MINOR.PATCH without leading zeros.";
-      return versionBaselineError(targetArg, branch, value);
-    },
-  });
-  const chooseWorkflow = () => select({
-    message: "Choose a development workflow",
-    initial: 0,
-    options: WORKFLOW_NAMES.map((value) => ({
-      value,
-      label: WORKFLOW_PRESETS[value].label,
-      hint: WORKFLOW_PRESETS[value].hint,
-      recommended: value === "trunk",
-    })),
-  });
-
-  const askBranch = async (prompt, fallback, useCliOptions = true) => {
-    if (useCliOptions && options.mainBranch !== undefined && !getBranchState(targetArg, options.mainBranch).valid) {
-      die(`invalid main branch name: ${options.mainBranch}`);
-    }
-    while (true) {
-      const branch = (useCliOptions && options.mainBranch) ?? await text({
-        message: prompt,
-        initial: fallback,
-        validate: (value) => (getBranchState(targetArg, value).valid
-          ? null
-          : "Use a valid Git branch name, for example main or release/production."),
-      });
-      const state = getBranchState(targetArg, branch);
-      if (!defaults.hasCommits || state.exists) return { branch, create: false };
-      if (useCliOptions && options.createBranch) return { branch, create: true };
-      const source = defaults.currentBranch ?? "HEAD";
-      const create = await confirm({
-        message: `Branch ${branch} does not exist. Create it from ${source}?`,
-        initial: true,
-      });
-      if (create) return { branch, create: true };
-      if (useCliOptions && options.mainBranch) {
-        die(`branch ${branch} does not exist; pass --create-branch or choose an existing branch`);
-      }
-    }
-  };
-  const branchPromptText = () => {
-    const branchChoices = defaults.branches.length ? `Known branches: ${defaults.branches.join(", ")}. ` : "";
-    return defaults.branches.length
-      ? `${branchChoices}Release main branch (existing or new; do not rename)`
-      : "Release main branch (new repositories only)";
-  };
-  const askMergeStrategy = (current) => select({
-    message: "PR merge strategy",
-    initial: Math.max(0, MERGE_STRATEGIES.indexOf(current)),
-    options: MERGE_STRATEGIES.map((value) => ({
-      value,
-      label: value,
-      hint: value === "squash"
-        ? "Linear history; each PR becomes one commit."
-        : value === "merge"
-          ? "Preserve branch commits with a merge commit."
-          : "Replay PR commits without a merge commit.",
-    })),
-  });
-
-  if (interactive) {
-    intro("strict-git-repo", toolVersion(), "A git workflow built for agents.");
-  }
-
-  let workflow = options.workflow ?? defaults.workflow;
-  if (mode === null) {
-    workflow = await chooseWorkflow();
-    if (workflow === "custom") mode = "customize";
-    else mode = await confirm({ message: "Customize this workflow?", initial: false }) ? "customize" : "quick";
-  } else if (mode === "customize" && options.workflow === undefined) {
-    workflow = await chooseWorkflow();
-  }
-  if (!WORKFLOW_NAMES.includes(workflow)) {
-    die("workflow must be trunk, github-flow, or custom");
-  }
-
-  const policy = resolveWorkflow(
-    {
-      workflow: options.workflow ?? workflow,
-      allowDirectPush: options.allowDirectPush,
-      mergeStrategy: options.mergeStrategy,
-    },
-    defaults.config,
-  );
-  const config = {
-    workflow,
-    mainBranch: options.mainBranch ?? defaults.mainBranch,
-    createBranch: options.createBranch ?? false,
-    initialVersion: options.initialVersion ?? defaults.initialVersion,
-    allowDirectPush: policy.allowDirectPush,
-    mergeStrategy: policy.mergeStrategy,
-    force: options.force === true,
-  };
-
-  if (mode === "customize") {
-    config.workflow = workflow;
-    if (workflow !== "custom") {
-      const selectedPreset = WORKFLOW_PRESETS[workflow];
-      config.allowDirectPush = options.allowDirectPush ?? selectedPreset.allowDirectPush;
-      config.mergeStrategy = options.mergeStrategy ?? selectedPreset.mergeStrategy;
-    }
-    const branch = await askBranch(branchPromptText(), config.mainBranch);
-    config.mainBranch = branch.branch;
-    config.createBranch = branch.create;
-    const branchDefaults = getInitDefaults(targetArg, config.mainBranch);
-    if (options.initialVersion === undefined) config.initialVersion = branchDefaults.initialVersion;
-    if (!branchDefaults.versionDetected && options.initialVersion === undefined) {
-      config.initialVersion = await askVersion(
-        "Initial version baseline (MAJOR.MINOR.PATCH)",
-        "",
-        config.mainBranch,
-      );
-    } else if (options.initialVersion === undefined) {
-      config.initialVersion = await askVersion(
-        "Initial version baseline",
-        config.initialVersion ?? "0.0.0",
-        config.mainBranch,
-      );
-    }
-    if (options.allowDirectPush === undefined) {
-      config.allowDirectPush = await confirm({
-        message: "Allow direct pushes to the release branch?",
-        initial: config.allowDirectPush,
-      });
-    }
-    if (options.mergeStrategy === undefined) {
-      config.mergeStrategy = await askMergeStrategy(config.mergeStrategy);
-    }
-  }
-  config.workflow = resolveWorkflow({
-    workflow: config.workflow,
-    allowDirectPush: config.allowDirectPush,
-    mergeStrategy: config.mergeStrategy,
-  }).workflow;
-  if (mode !== "customize" && config.initialVersion === null && interactive && !explicitQuick) {
-    config.initialVersion = await askVersion(
-      "Initial version baseline (MAJOR.MINOR.PATCH)",
-      "",
-      config.mainBranch,
-    );
-  }
-  if (config.initialVersion !== undefined && config.initialVersion !== null && !isVersion(config.initialVersion)) {
-    die(`initial version must be MAJOR.MINOR.PATCH; got ${config.initialVersion}`);
-  }
-
-  if (options.dryRun) {
-    const plan = planInit(targetArg, config);
-    if (interactive) {
-      blank();
-      section("Dry run");
-      kv("Branch", plan.branch);
-      kv("VERSION", `${plan.version}${plan.version === "0.0.0" ? " (unreleased)" : ""}`);
-      if (plan.currentBranch && plan.currentBranch !== plan.branch) {
-        kv("Note", `previewed ${plan.currentBranch}; the real run checks out ${plan.branch} first`);
-      }
-      for (const file of plan.files) kv(file.status, file.path);
-      for (const file of plan.conflicts) kv("conflict", file);
-      blank();
-      outro(plan.conflicts.length
-        ? "Resolve the conflicts above, or pass --force to replace generated files. Nothing was written."
-        : "Nothing was written. Remove --dry-run to apply.");
-    } else {
-      console.log(`dry run ${plan.target}`);
-      console.log(`  branch ${plan.branch}`);
-      console.log(`  VERSION ${plan.version}`);
-      if (plan.currentBranch && plan.currentBranch !== plan.branch) {
-        console.log(`  note previewed ${plan.currentBranch}; the real run checks out ${plan.branch} first`);
-      }
-      for (const file of plan.files) console.log(`  ${file.status.padEnd(9)} ${file.path}`);
-      for (const file of plan.conflicts) console.log(`  conflict  ${file}`);
-      if (plan.conflicts.length) console.log("  resolve the conflicts or pass --force");
-    }
-    process.exit(plan.conflicts.length ? 1 : 0);
-  }
-
-  if (interactive && !explicitQuick) {
-    const reviewOptions = () => [
-      {
-        value: "workflow",
-        label: `${"Workflow".padEnd(15)}${WORKFLOW_PRESETS[config.workflow].label}`,
-        hint: "Enter to edit the development workflow.",
-      },
-      {
-        value: "branch",
-        label: `${"Release branch".padEnd(15)}${config.mainBranch}`,
-        hint: "Enter to edit the release branch.",
-      },
-      {
-        value: "version",
-        label: `${"VERSION".padEnd(15)}${config.initialVersion ?? "detect from project"}`,
-        hint: "Enter to edit the version baseline.",
-      },
-      {
-        value: "push",
-        label: `${"Direct pushes".padEnd(15)}${config.allowDirectPush ? "allowed" : "pull requests only"}`,
-        hint: "Enter to edit the direct-push policy.",
-      },
-      {
-        value: "merge",
-        label: `${"Merge strategy".padEnd(15)}${config.mergeStrategy}`,
-        hint: "Enter to edit the merge strategy.",
-      },
-      {
-        value: "submit",
-        label: "Submit",
-        hint: "Enter to write the files and create the first commit.",
-      },
-    ];
-    const showReview = () => {
-      clearScreen();
-      intro("strict-git-repo", toolVersion(), "A git workflow built for agents.");
-      const options = reviewOptions();
-      return select({
-        message: "Review",
-        initial: options.length - 1,
-        options,
-        quiet: true,
-      });
-    };
-    while (true) {
-      const action = await showReview();
-      if (action === "submit") {
-        clearScreen();
-        intro("strict-git-repo", toolVersion(), "A git workflow built for agents.");
-        break;
-      }
-      clearScreen();
-      intro("strict-git-repo", toolVersion(), "A git workflow built for agents.");
-      if (action === "workflow") {
-        const selected = await chooseWorkflow();
-        config.workflow = selected;
-        if (selected !== "custom") {
-          const preset = WORKFLOW_PRESETS[selected];
-          config.allowDirectPush = preset.allowDirectPush;
-          config.mergeStrategy = preset.mergeStrategy;
-        }
-      } else if (action === "branch") {
-        const branch = await askBranch(branchPromptText(), config.mainBranch, false);
-        config.mainBranch = branch.branch;
-        config.createBranch = branch.create;
-        const branchDefaults = getInitDefaults(targetArg, config.mainBranch);
-        if (branchDefaults.versionDetected) config.initialVersion = branchDefaults.initialVersion;
-        if (config.initialVersion === null) {
-          config.initialVersion = await askVersion(
-            "Initial version baseline (MAJOR.MINOR.PATCH)",
-            "",
-            config.mainBranch,
-          );
-        }
-      } else if (action === "version") {
-        const branchDefaults = getInitDefaults(targetArg, config.mainBranch);
-        config.initialVersion = await askVersion(
-          "Initial version baseline",
-          config.initialVersion ?? branchDefaults.initialVersion ?? "0.0.0",
-          config.mainBranch,
-        );
-      } else if (action === "push") {
-        config.allowDirectPush = await confirm({
-          message: "Allow direct pushes to the release branch?",
-          initial: config.allowDirectPush,
-        });
-      } else if (action === "merge") {
-        config.mergeStrategy = await askMergeStrategy(config.mergeStrategy);
-      }
-      config.workflow = resolveWorkflow({
-        workflow: config.workflow,
-        allowDirectPush: config.allowDirectPush,
-        mergeStrategy: config.mergeStrategy,
-      }).workflow;
-    }
-  }
-
-  const inPlace = dir === null || dir === ".";
-  let result;
-  while (true) {
-    try {
-      result = init(targetArg, config);
-      break;
-    } catch (initError) {
-      if (!interactive) throw initError;
-      if (initError.code === "conflicts" && !config.force) {
-        blank();
-        section("Conflicts");
-        for (const file of initError.conflicts) kv("Replace", file);
-        blank();
-        const replace = await confirm({ message: "Replace these generated files?", initial: false });
-        if (!replace) {
-          outro("Cancelled. Nothing was written.");
-          process.exit(0);
-        }
-        config.force = true;
-        continue;
-      }
-      if (initError.code === "version") {
-        error(initError.message);
-        const branchDefaults = getInitDefaults(targetArg, config.mainBranch);
-        config.initialVersion = await askVersion(
-          "Initial version baseline",
-          branchDefaults.initialVersion ?? config.initialVersion ?? "0.0.0",
-          config.mainBranch,
-        );
-        continue;
-      }
-      error(initError.message);
-      const retry = await confirm({
-        message: "Fix the issue above and retry initialization?",
-        initial: true,
-      });
-      if (!retry) {
-        outro("Cancelled. Review the error above, then retry when ready.");
-        process.exit(0);
-      }
-    }
-  }
-  const remote = spawnSync("git", ["remote", "get-url", "origin"], {
-    cwd: result.target,
-    encoding: "utf8",
-  });
-  const nextSteps = [];
-  if (!inPlace) nextSteps.push(["Enter", `cd ${dir}`]);
-  if (result.commits) {
-    nextSteps.push(remote.status === 0
-      ? ["Push", `git push -u origin ${result.branch}`]
-      : ["Publish", "gh repo create <name> --private --source=. --remote=origin --push"]);
-    if (result.version === "0.0.0") nextSteps.push(["Release", 'scripts/release.sh minor "first release"']);
-  }
-
-  if (!interactive) {
-    console.log(`configured ${result.target}`);
-    console.log(`  workflow ${WORKFLOW_PRESETS[result.config.workflow].label}`);
-    console.log(`  branch ${result.branch}`);
-    if (result.commits) console.log(`  commit ${result.subject}`);
-    else console.log("  no new commit needed");
-    console.log(`  VERSION ${result.version}${result.version === "0.0.0" ? " (unreleased)" : ""}`);
-    console.log(`  direct push ${result.config.allowDirectPush ? "allowed" : "disabled by policy"}`);
-    console.log(`  PR merge strategy ${result.config.mergeStrategy}`);
-    if (!result.config.allowDirectPush) console.log("  note: configure branch protection on your Git host to enforce PR-only changes");
-    console.log("");
-    console.log("next:");
-    for (const [label, command] of nextSteps) console.log(`  ${label.toLowerCase()}: ${command}`);
-  } else {
-    blank();
-    success(`Repository configured ${result.target}`);
-    kv("Workflow", WORKFLOW_PRESETS[result.config.workflow].label);
-    kv("Branch", result.branch);
-    kv("VERSION", `${result.version}${result.version === "0.0.0" ? " (unreleased)" : ""}`);
-    if (result.commits) kv("Commit", result.subject);
-    if (!result.config.allowDirectPush) kv("Policy", "pull requests only; enable branch protection on your host");
-    blank();
-    section("Next steps");
-    for (const [label, command] of nextSteps) kv(label, command);
-    outro("Done. Review GIT_RULES.md before the first release.");
-  }
-} catch (error) {
+  let code;
+  if (command === "init") code = await commandInit();
+  else if (command === "check") code = commandCheck();
+  else if (command === "release") code = commandRelease();
+  else if (command === "doctor") code = commandDoctor();
+  else if (command === "migrate") code = commandMigrate();
+  else die(`unknown command "${command}" (try: strict-git-repo --help)`);
+  process.exit(code ?? 0);
+} catch (caught) {
   if (process.stdout.isTTY) process.stdout.write("\x1b[?25h");
-  die(error.message);
+  error(caught.message);
+  process.exit(1);
 }

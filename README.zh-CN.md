@@ -1,289 +1,116 @@
 <h1 align="center">strict-git-repo</h1>
 
-<p align="center"><strong>给 agent 用的 git 工作流。</strong></p>
-
-<p align="center">
-  为你的项目初始化一套适合 Agent 开发的 Git 工作流。
-</p>
+<p align="center"><strong>给 coding agent 用的服务端 Git 护栏和体检工具。</strong></p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/strict-git-repo"><img alt="npm version" src="https://img.shields.io/npm/v/strict-git-repo?color=0891b2&label=npm"></a>
-  <a href="https://www.npmjs.com/package/strict-git-repo"><img alt="npm downloads" src="https://img.shields.io/npm/dm/strict-git-repo?color=0891b2"></a>
-  <a href="https://github.com/carleft/strict-git-repo/actions/workflows/guard.yml"><img alt="CI" src="https://github.com/carleft/strict-git-repo/actions/workflows/guard.yml/badge.svg"></a>
+  <a href="https://github.com/carleft/strict-git-repo/actions/workflows/guard.yml"><img alt="guard" src="https://github.com/carleft/strict-git-repo/actions/workflows/guard.yml/badge.svg"></a>
   <a href="https://github.com/carleft/strict-git-repo/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/github/license/carleft/strict-git-repo"></a>
-  <a href="https://github.com/carleft/strict-git-repo/blob/main/package.json"><img alt="node" src="https://img.shields.io/node/v/strict-git-repo"></a>
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> |
-  <a href="README.zh-CN.md">简体中文</a>
+  <a href="README.md">English</a>
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/overview.zh-CN.png" alt="strict-git-repo 一览：一条命令、AGENTS.md 说明、hooks 和 CI 兜底" width="900">
+  <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/guard-flow.svg" alt="init 写入 guard.yml、CODEOWNERS 和 AGENTS.md 区块；GitHub 运行 guard；分支保护阻止合并" width="960">
 </p>
 
-<p align="center">
-  <a href="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/init-demo.mp4">
-    <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/init-demo.gif" alt="strict-git-repo 交互式初始化" width="860">
-  </a>
-</p>
+`strict-git-repo` 往仓库里写三个文件，在 GitHub Actions 里运行检查，并告诉你
+这些检查到底有没有被强制。它不安装本地 hook。
 
-<p align="center"><sub>17 秒演示 · 点击图片打开 MP4</sub></p>
+## 它拦什么
 
-## 为什么需要 strict-git-repo
+| agent 行为 | 在哪拦截 | 对抗测试 |
+| --- | --- | --- |
+| 在 `chore(release): vX.Y.Z` 之外改 `VERSION`、`package.json`、`package-lock.json`、`pyproject.toml` 或 `Cargo.toml` 里的版本字段 | `guard.yml` 和 `strict-git-repo check` | `check rejects a hand-edited version`、`check rejects a non-release VERSION change` |
+| 打的 tag 没指向 main 上可达的 release commit | `guard.yml` 和 `strict-git-repo check --tag` | `check rejects a tag on a non-release commit`、`check rejects a tag that does not match version fields` |
+| 放宽 `guard.yml`、`CODEOWNERS` 或删掉 `AGENTS.md` 受管区块 | `strict-git-repo check`、`doctor` 和 CODEOWNERS 审批 | `check rejects guard.yml drift`、`check rejects CODEOWNERS drift`、`check rejects AGENTS.md block drift` |
+| PR 标题或 commit message 不符合 Conventional Commits | `guard.yml` 和 `strict-git-repo check` | `check rejects a non-Conventional commit`、`check rejects a non-Conventional PR title` |
+| 没有 review 就合并以上改动 | GitHub 分支保护要求 `guard` 检查和 CODEOWNERS 审批 | `doctor reports NOT-ENFORCED without branch protection` |
 
-AI agent 提交代码很快，也经常把仓库弄乱：频繁改版本号、随意打 tag、
-分支管理混乱、commit message 不按约定。
-
-`strict-git-repo` 把整个git工作流写入仓库本身：`AGENTS.md` 告诉 agent 怎么提交、
-怎么开分支、怎么改版本、怎么发布。hooks 和 CI 强制检查，不符合流程的提交/改动
-会被直接拒绝。
-
-| | |
-| --- | --- |
-| **一键生成规则文件** | 一条命令生成 `AGENTS.md` 和 `GIT_RULES.md`，agent 知道怎么提交、怎么开分支、怎么发版。 |
-| **提交强制检查** | `commit-msg`、`pre-commit`、`pre-push` 和 CI 检查提交格式、版本号和 tag，不合格就拒绝。 |
-| **发布脚本管理版本号** | `VERSION` 只能通过 `scripts/release.sh` 变化，所有声明的清单文件跟着它走。 |
-| **兼容已有项目** | 保留历史、remote、tag、README、changelog 和项目文件。规则文件冲突时会在写入前停止。 |
-| **跨语言版本同步** | 一份 manifest 同步 JSON、TOML、YAML、XML、INI、Gradle、纯文本 `VERSION`、README 安装示例和标记行。 |
-| **默认交互式** | 在终端里选择开发模式、发布主分支、版本基线、推送策略和合并策略。 |
-| **没有额外依赖** | hooks 和发布脚本都是普通 shell，只要 Node 和 Git。 |
+每条 guard 规则都有变异验证：测试会关掉对应检查，断言用例从红变绿。如果这条
+检查不是必要的，`npm test` 会失败。
 
 ## 快速开始
-
-不安装直接运行：
 
 ```bash
 npx strict-git-repo init
 ```
 
-固定版本：
-
-```bash
-npx strict-git-repo@0.3.0 init
-```
-
-或者全局安装：
-
-```bash
-npm install -g strict-git-repo
-strict-git-repo init
-```
-
-从 Git tag 安装：
-
-```bash
-npm install -g github:carleft/strict-git-repo#v0.3.0
-strict-git-repo init
-```
-
-以上方式都会直接配置当前目录。也可以指定目录：
-
-```bash
-strict-git-repo init my-project
-```
-
-非交互环境默认使用快速初始化。明确想跳过提问时，可以加 `--quick`。
-
-## 工作方式
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/workflow.png" alt="strict-git-repo 初始化、提交和发布流程" width="100%">
-</p>
-
-三个阶段，一套策略：
-
-1. **初始化。** 选择分支模型、发布主分支和版本基线，已有项目文件保持不变。
-2. **提交。** 按所选工作流直接提交，或通过短命分支和 Pull Request 合并。
-3. **发布。** `scripts/release.sh` 只计算一次新版本，同步所有声明文件、写入 changelog、创建发布提交并打 tag。
-
-## 开发模式
-
-| 预设 | 适合 | 默认行为 |
-| --- | --- | --- |
-| **Trunk-Based + Release Tags** | 小团队和快速迭代 | 允许直接提交和推送；squash 合并 |
-| **GitHub Flow + Release Tags** | 需要保护分支和 PR review | 必须走 PR；squash 合并 |
-| **Custom** | 已有分支或合并习惯 | 单独选择推送策略和合并策略 |
-
-已有仓库会保留自己的发布主分支名称。输入不存在的分支时会立即校验，并可当场创建。
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/workflow-presets.zh-CN.png" alt="工作流预设：Trunk-Based、GitHub Flow 与自定义分支形态对比" width="100%">
-</p>
-
-## `init` 会生成什么
+`init` 会探测主分支和 GitHub owner，只写三个文件，然后自动运行 `doctor`：
 
 ```text
-your-repo/
-├── .githooks/
-│   ├── commit-msg
-│   ├── pre-commit
-│   └── pre-push
-├── .github/workflows/guard.yml
-├── .strict-git-repo.conf
-├── .version-sync.json
-├── AGENTS.md
-├── CHANGELOG.md
-├── GIT_RULES.md
-├── VERSION
-└── scripts/
-    ├── changelog.sh
-    ├── check-commits.sh
-    ├── release.sh
-    ├── setup-hooks.sh
-    ├── sync-version.mjs
-    └── sync-version.sh
+.github/workflows/guard.yml
+.github/CODEOWNERS
+AGENTS.md                  # 只加一段带标记的区块，原有内容保留
 ```
 
-这个工具刻意**不生成** `README.md`。它负责 Git 工作流，不是项目脚手架模板。
-
-已有 `.gitignore`、`.gitattributes`、`CHANGELOG.md` 和 `AGENTS.md` 会保留；
-已有 Git 历史、remote 和 tag 不会被改写。
-
-## 发布流程
+它不会创建 `VERSION`、`CHANGELOG.md`、`scripts/`、`.githooks/` 或
+`GIT_RULES.md`，也不会覆盖已有的 `guard.yml`，除非传 `--force`。
 
 ```bash
-# 正常提交
-git commit -m "feat: add billing"
-
-# 创建发布
-scripts/release.sh minor "billing"
+npx strict-git-repo init --owner @acme/maintainers
 ```
 
-发布脚本会：
+如果装了 `gh` 且有管理员权限，`init` 会在修改分支保护前询问。非交互模式下
+不会写 GitHub，除非显式传 `--protect`。
 
-- 拒绝在错误分支、脏工作区、与远端不同步或目标 tag 已存在时执行
-- 只计算一次新版本，然后把该版本交给所有版本适配器
-- 创建 `chore(release): vX.Y.Z` 提交和附注 `vX.Y.Z` tag
-- 暂存修改，并在交互式终端里暂停，方便运行 `git diff --cached` 检查提交内容
-- 在禁止直接推送或分支受保护时，回退到 `release/vX.Y.Z` 分支和 PR 流程
+## Doctor
 
-自动化场景可设置 `RELEASE_REVIEW=0` 跳过交互暂停。
-
-## 版本同步
-
-`VERSION` 是唯一版本来源。`scripts/sync-version.sh` 会更新 `.version-sync.json`
-声明的文件：
-
-```json
-{
-  "files": [
-    { "path": "VERSION", "type": "plain" },
-    { "path": "package.json", "type": "json" },
-    { "path": "pyproject.toml", "type": "toml", "section": "project" },
-    { "path": "pom.xml", "type": "xml", "depth": 1 },
-    { "path": "README.md", "type": "npm-pin", "names": ["my-package"] }
-  ]
-}
-```
-
-| 类型 | 常见文件 | 说明 |
-| --- | --- | --- |
-| `plain` | `VERSION` | 写入版本号并保留结尾换行 |
-| `json` | `package.json`、`package-lock.json`、`composer.json` | 可用 `pointers`；保留原格式 |
-| `toml` | `pyproject.toml`、`Cargo.toml` | 定位指定 `section` 和 `key` |
-| `yaml` | `pubspec.yaml`、`Chart.yaml` | 保留 `+build` 后缀 |
-| `xml` | `pom.xml`、`*.csproj`、`*.props` | 按深度匹配 `<version>` |
-| `ini` | `setup.cfg`、`tox.ini` | 定位指定 `section` |
-| `gradle` | `build.gradle`、`build.gradle.kts` | 改写 `version` 声明 |
-| `marker` | 任意文本文件 | 替换带有 `x-sync-version` 标记的版本号 |
-| `npm-pin` | README | 只更新声明包名的 `pkg@1.2.3` 和 `pkg#v1.2.3` |
-
-manifest 归用户所有，`init` 不会覆盖。删掉一条就停止同步该文件；新增版本文件时手动加一条。
-
-没有结构化清单的文件，可以标记版本所在行：
-
-```yaml
-image: ghcr.io/acme/app:1.2.3  # x-sync-version
-```
-
-```markdown
-<!-- x-sync-version-start -->
-Install v1.2.3
-<!-- x-sync-version-end -->
-```
-
-也支持 `x-release-please-version` 标记。
-
-## CLI
+`doctor` 只读。它分别报告分支保护、CODEOWNERS 覆盖和线上 guard 状态：
+`ENFORCED`、`NOT-ENFORCED` 或 `UNKNOWN`。只要有 `NOT-ENFORCED`，退出码非零。
 
 ```text
-strict-git-repo init [dir] [options]
+$ npx strict-git-repo doctor
+strict-git-repo doctor
+repo              carleft/strict-git-repo (main)
+branch protection NOT-ENFORCED  branch protection is off
+CODEOWNERS        ENFORCED      guard.yml, CODEOWNERS, AGENTS.md
+guard workflow    NOT-ENFORCED  remote guard.yml differs from this checkout
 ```
 
-| 选项 | 说明 |
-| --- | --- |
-| `--quick`、`--yes` | 使用推荐默认值，不提问 |
-| `--customize` | 询问完整工作流配置 |
-| `--workflow <name>` | `trunk`、`github-flow` 或 `custom` |
-| `--branch <name>` | 指定发布主分支 |
-| `--create-branch` | 分支不存在时创建 |
-| `--version <x.y.z>` | 指定初始版本基线 |
-| `--allow-direct-push` | 允许直接推送到发布分支 |
-| `--pull-request-only` | 策略上要求走 PR |
-| `--merge-strategy <name>` | `squash`、`merge` 或 `rebase` |
-| `--force` | 替换内容不同的生成类规则文件 |
-| `--dry-run` | 只展示计划，不写入 |
-
-不带参数运行 `strict-git-repo` 会输出帮助。
-
-## 防护层
-
-| 层 | 保护内容 |
-| --- | --- |
-| `commit-msg` | Conventional Commits 提交格式 |
-| `pre-commit` | 禁止手改 `VERSION` 或 `package.json` 版本；检查直接推送策略 |
-| `pre-push` | 禁止手动推送 tag；策略关闭时禁止直接推送发布分支 |
-| `guard.yml` | 版本格式、声明文件漂移、PR 标题、发布提交和 tag 祖先关系 |
-| `release.sh` | 一次版本计算、一个发布提交、一个附注 tag |
-
-这一层不看 agent 有没有读过规则：每次提交都会触发 hook，每次 push 和 PR
-都会跑 CI。
-
-这些检查刻意保持精简。如果你已经在用 `husky`、`pre-commit`、`lefthook`、
-`commitlint`、`release-please` 或 `changesets`，可以继续使用。`strict-git-repo`
-扮演初始化器和策略层的角色，不替代所有专业工具。
-
-## Agent Skill
-
-从发布 tag 安装 skill：
+## Check、release、migrate
 
 ```bash
-npx skills add carleft/strict-git-repo@v0.3.0 -s strict-git-repo
+npx strict-git-repo check --base origin/main
+npx strict-git-repo check --pr-title "feat: add billing"
+npx strict-git-repo check --tag v1.2.3
+
+npx strict-git-repo release patch        # 只在本地提交并打 annotated tag，不推送
+npx strict-git-repo migrate --dry-run    # 删除旧脚手架，写入三个文件
 ```
 
-skill 也随 npm 包一起发布：
+`release` 只更新它认识的版本字段：`VERSION`（包括存在的
+`skills/*/VERSION`）、`package.json`、`package-lock.json`、`pyproject.toml`
+的 `[project]`、以及 `Cargo.toml` 的 `[package]`。工作区不干净、处于
+detached HEAD 或版本没有变大时会拒绝执行；推送由你自己完成。
 
-```bash
-npm install -D strict-git-repo
-npx skills sync -y
-```
+## 手动配置分支保护
 
-然后让 Agent 用严格版本管理配置项目。Skill 会调用同一个初始化器，并在修改前读取 `GIT_RULES.md`。
+没有 `gh` 或没有权限时，`init` 会打印下面的清单，并明确标记 **NOT ENFORCED**：
 
-## 开发
+1. Settings → Branches → 为主分支添加分支保护规则。
+2. 要求合并前必须走 pull request。
+3. 要求 1 个审批，并开启 **Require review from Code Owners**。
+4. 要求名为 `guard` 的状态检查，并要求分支保持最新。
+5. 禁止强推和删除分支。
+6. 规则覆盖管理员。
 
-```bash
-npm test
-npm link
-```
+## 已知限制
 
-仓库自己的 hooks 和 CI 会执行与生成项目相同的规则。`npm test` 会在临时目录里跑完整测试。
-
-README 媒体存放在 [`docs/assets`](https://github.com/carleft/strict-git-repo/tree/main/docs/assets)。
-
-## 文档
-
-- [GIT_RULES.md](https://github.com/carleft/strict-git-repo/blob/main/GIT_RULES.md) — 生成到项目里的规则
-- [SKILL.md](https://github.com/carleft/strict-git-repo/blob/main/skills/strict-git-repo/SKILL.md) — Agent 使用说明
-- [CHANGELOG.md](https://github.com/carleft/strict-git-repo/blob/main/CHANGELOG.md) — 发布历史
-- [Releases](https://github.com/carleft/strict-git-repo/releases)
-- [Issues](https://github.com/carleft/strict-git-repo/issues)
-
-## 环境要求
-
-Node 18+ 和 Git。`gh` 可选，用于创建 GitHub Release。
+- 没开分支保护时，guard 只是提示，不会阻止合并；`doctor` 会如实报
+  `NOT-ENFORCED`。
+- CODEOWNERS 审批需要第二个 reviewer；单人维护者无法自己批准自己的 PR。
+- 没有本地 hook。`--no-verify` 没有东西可绕，但 push 之前也不会在本地拒绝。
+- 版本适配器只有 `json`、`toml`、`plain`。YAML、XML、INI、Gradle、标记行和
+  README 安装示例不会更新。
+- TOML 只支持 `pyproject.toml` 的 `[project]` 和 `Cargo.toml` 的 `[package]`；
+  其他 TOML 布局不会被跟踪。
+- guard 跑在 GitHub Actions 上。其他 Git 托管需要等价的 CI 作业和自己的分支保护。
+- `guard.yml` 固定在写入它的 CLI 版本上；升级后运行
+  `npx strict-git-repo init --force` 刷新。
+- 依赖 Node 18+ 和 Git。`gh` 是可选的，只用于初始化和 doctor。
 
 ## License
 

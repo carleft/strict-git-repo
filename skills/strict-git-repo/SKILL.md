@@ -1,68 +1,68 @@
 ---
 name: strict-git-repo
-description: Configure a new or existing project with strict Git version management. Use when the user asks for disciplined branches, Conventional Commits, release-only version bumps and tags, or asks to stop AI agents from bumping versions and tagging on their own.
+description: Add server-side Git guardrails to a repository for coding agents. Use when the user wants Conventional Commits, release-only version changes, release tags, CODEOWNERS protection, or a doctor that reports whether branch protection actually enforces the guard.
 ---
 
 # strict-git-repo
 
-Configures a new or existing project with Trunk-Based or GitHub Flow and release-only versioning. Existing project files are preserved, and no README is generated. The scaffolder is self-contained in this skill directory, so no network or npm install is needed.
-
-## When to use
-
-- "给我建一个空项目 / 新仓库"
-- "要严格版本管理 / 别让 AI 乱改版本号、乱打 tag"
-- "新项目要有分支规范、提交规范、发布规范"
+Writes three files into a repository, installs no local hooks, and reports
+whether GitHub branch protection enforces the result. Requires Node 18+ and Git;
+`gh` is optional and used only for branch protection setup and `doctor`.
 
 ## Run
 
-Configure the current directory in place, whether it is a non-Git project, an empty Git repository, or an existing clean Git repository:
-
 ```bash
-cd <new-project>
+cd <repository>
 node "<skill-dir>/bin/strict-git-repo.mjs" init
 ```
 
-Interactive terminals offer a workflow choice, then Quick setup or Customize. Choose **Trunk-Based + Release Tags** (direct pushes allowed), **GitHub Flow + Release Tags** (pull requests required), or **Custom**. Quick setup prefers the remote default branch, then an existing `main`/`master`, and uses `main` for new projects. It detects the baseline from project version files or reachable tags; new projects start at `0.0.0`, while an unknown baseline is prompted interactively and never guessed. A missing release branch is validated immediately and can be created in place. Non-interactive runs use Quick setup; pass `--workflow trunk|github-flow|custom`, `--branch`, `--create-branch`, `--version`, `--allow-direct-push`, `--pull-request-only`, or `--merge-strategy` to override defaults. Explicit policy changes outside a preset are recorded as `custom`.
+`init` detects the main branch and GitHub owner, writes:
 
-Or let the tool create the directory:
+- `.github/workflows/guard.yml`
+- `.github/CODEOWNERS`
+- `AGENTS.md` with one marked managed block
 
-```bash
-node "<skill-dir>/bin/strict-git-repo.mjs" init <dir>
-```
+It preserves the rest of `AGENTS.md` and an existing `CODEOWNERS`, and refuses
+to overwrite a differing `guard.yml` without `--force`. It never writes
+`VERSION`, `CHANGELOG.md`, `scripts/`, `.githooks/`, or `GIT_RULES.md`.
 
-Replace `<skill-dir>` with the absolute path of the directory containing this `SKILL.md`.
-
-## What it creates
-
-- `git init -b main` for non-Git projects by default; existing repository history/remotes are preserved and an existing branch is selected as release main
-- `.strict-git-repo.conf` stores the selected workflow, main branch, direct-push policy, and PR merge strategy
-- `.version-sync.json` declares which files carry a version; `scripts/sync-version.sh` updates them
-- `VERSION` (detected from existing version metadata and reachable tags, or starts at `0.0.0`)
-- `GIT_RULES.md`: the Git, commit, and release rules rendered for the selected branch and push policy
-- `AGENTS.md`: references `GIT_RULES.md` and leaves a section for project-specific rules
-- `.githooks/pre-commit`: rejects `VERSION` and `package.json` version changes outside a release
-- `.githooks/commit-msg`: enforces Conventional Commits
-- `.githooks/pre-push`: blocks manual tag pushes
-- `scripts/release.sh`: the only path that bumps `VERSION`, calls `scripts/sync-version.sh`, and creates a tag
-- `.github/workflows/guard.yml`: validates PR titles, release-only `VERSION` changes, and tags
-- `CHANGELOG.md`; an existing `README.md` is never modified
-
-Hooks are installed into the repository hooks directory, including linked worktrees. A first commit `chore: initialize project` is created for non-Git projects; clean existing Git repositories receive `chore: configure strict-git-repo` without rewriting history. Governance-file conflicts stop initialization before it writes files; ordinary project files are preserved. If no version baseline can be established from version files or reachable tags, initialization stops rather than guessing.
-
-## After init
-
-Report the created path and these next steps to the user:
+If the repository already has legacy scaffolding, run:
 
 ```bash
-gh repo create <name> --private --source=. --remote=origin --push
+node "<skill-dir>/bin/strict-git-repo.mjs" migrate --dry-run
+node "<skill-dir>/bin/strict-git-repo.mjs" migrate
 ```
 
-Then, optionally, require PRs on the server side:
+## Check and doctor
 
 ```bash
-gh api -X PUT "repos/{owner}/{repo}/branches/main/protection" --input - <<'JSON'
-{"required_status_checks":null,"enforce_admins":false,"required_pull_request_reviews":{"required_approving_review_count":0},"restrictions":null,"allow_force_pushes":false,"allow_deletions":false}
-JSON
+node "<skill-dir>/bin/strict-git-repo.mjs" check --base origin/main
+node "<skill-dir>/bin/strict-git-repo.mjs" doctor
 ```
 
-Do not edit `VERSION`, do not create tags, and do not push to `main` while helping in the generated repository. Releases are a human decision: `scripts/release.sh patch|minor|major "notes"`.
+`check` validates Conventional Commits, release-only version changes, tag
+ancestry, and guard/CODEOWNERS drift. `doctor` is read-only and prints
+`ENFORCED`, `NOT-ENFORCED`, or `UNKNOWN` for branch protection, CODEOWNERS, and
+the live guard workflow; it exits non-zero on `NOT-ENFORCED`.
+
+## Branch protection
+
+`init` asks before writing branch protection. In a non-interactive run it never
+writes to GitHub unless `--protect` is passed. Without `gh` or admin access it
+prints a manual checklist and marks the repository **NOT ENFORCED**.
+
+Required settings: pull request, 1 approval with CODEOWNERS review, the `guard`
+status check, no force pushes, no deletions, and rules applied to administrators.
+
+## Release
+
+Releases are a maintainer action:
+
+```bash
+node "<skill-dir>/bin/strict-git-repo.mjs" release patch|minor|major
+```
+
+`release` updates `json`, `toml`, and `plain` version files, creates
+`chore(release): vX.Y.Z`, and creates an annotated tag. It does not push.
+
+Do not edit version fields by hand and do not create or move tags.
