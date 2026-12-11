@@ -33,14 +33,14 @@ init writes a small solo workflow and sets git config core.hooksPath .githooks:
   .githooks/pre-commit
   .githooks/commit-msg
   .githooks/pre-push
-  .githooks/strict-git-repo-agent-guard   only with --agent claude
-  .claude/settings.json                   merged; only with --agent claude
-  .github/workflows/git-guard.yml         only with --ci
+  .githooks/strict-git-repo-agent-guard   only with --claude-hooks
+  .claude/settings.json                   merged; only with --claude-hooks
+  .github/workflows/git-guard.yml         only with --github-ci
 
 init options:
   --branch <name>         main branch (default: remote default, main, or master)
-  --agent <none|claude>   agent command guard (default: none)
-  --ci                    add a pull_request workflow that runs check
+  --claude-hooks          add Claude Code PreToolUse Bash hooks (.claude/settings.json)
+  --github-ci             add a GitHub Actions pull_request workflow (.github/workflows/git-guard.yml)
   --dry-run               show the plan without writing
   --force                 replace a differing unmanaged hook or workflow
   --quick, --yes          apply detected defaults without prompts
@@ -102,8 +102,8 @@ function printPlan(plan) {
   section("Init");
   kv("target", plan.target);
   kv("branch", plan.branch);
-  kv("agent", plan.agent);
-  kv("ci", plan.ci ? "on" : "off");
+  kv("claude hooks", plan.agent === "claude" ? "on" : "off");
+  kv("github ci", plan.ci ? "on" : "off");
   blank();
   for (const action of plan.actions) {
     const paint = STATUS_STYLE[action.status] || ((text) => text);
@@ -120,10 +120,12 @@ function parseInitArgs(start) {
     else if (arg === "--branch") {
       options.branch = valueAfter(arg, index);
       index += 1;
+    } else if (arg === "--claude-hooks") {
+      options.agent = "claude";
     } else if (arg === "--agent") {
       options.agent = valueAfter(arg, index);
       index += 1;
-    } else if (arg === "--ci") options.ci = true;
+    } else if (arg === "--github-ci" || arg === "--ci") options.ci = true;
     else if (arg === "--force") options.force = true;
     else if (arg === "--dry-run") options.dryRun = true;
     else if (arg === "-h" || arg === "--help") {

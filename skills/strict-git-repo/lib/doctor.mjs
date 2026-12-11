@@ -48,7 +48,7 @@ function nextStep(checks) {
     return "run `npx strict-git-repo init` to set up solo Git workflow guardrails.";
   }
   if (items.agentToolGuard?.status === "MISS") {
-    return "run `npx strict-git-repo init --agent claude` to add the Claude Code Bash guard.";
+    return "run `npx strict-git-repo init --claude-hooks` to add Claude Code Bash hooks.";
   }
   const guardrailsActive = ["agentInstructions", "localHooks"]
     .every((id) => items[id]?.status === "PASS")

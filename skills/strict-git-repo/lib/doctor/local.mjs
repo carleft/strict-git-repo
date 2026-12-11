@@ -206,9 +206,9 @@ function agentToolGuard(root) {
   }
   if (invalid) return check("agentToolGuard", "MISS", invalid);
   if (existsSync(path.join(root, ".claude")) || existsSync(path.join(root, "CLAUDE.md"))) {
-    return check("agentToolGuard", "MISS", "no PreToolUse hook in .claude/settings.json; run init --agent claude");
+    return check("agentToolGuard", "MISS", "no PreToolUse hook in .claude/settings.json; run init --claude-hooks");
   }
-  return check("agentToolGuard", "INFO", "optional; pass --agent claude if you use Claude Code");
+  return check("agentToolGuard", "INFO", "optional; pass --claude-hooks if you use Claude Code");
 }
 
 export function auditLocal({ cwd = process.cwd() } = {}) {

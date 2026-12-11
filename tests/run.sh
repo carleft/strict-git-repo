@@ -288,7 +288,7 @@ contains "empty repo has no tags" "no v* tags yet" "$json_detail"
 check_id "missing agent instructions" agentInstructions MISS
 check_id "missing local hooks" localHooks MISS
 check_id "optional agent tool guard without .claude" agentToolGuard INFO
-contains "optional agent tool guard mentions --agent claude" "--agent claude" "$json_detail"
+contains "optional agent tool guard mentions --claude-hooks" "--claude-hooks" "$json_detail"
 check "empty repo next step is init" "$(json_path "$WORK/doctor.json" nextStep)" "run \`npx strict-git-repo init\` to set up solo Git workflow guardrails."
 
 claude_hint_dir="$WORK/doctor-claude-hint"
@@ -297,8 +297,8 @@ run_cli "$claude_hint_dir" init --yes
 mkdir -p "$claude_hint_dir/.claude"
 doctor_json "$claude_hint_dir" --offline
 check_id "agent tool guard misses when .claude exists without hook" agentToolGuard MISS
-contains "agent tool guard suggests --agent claude" "init --agent claude" "$json_detail"
-check "next step suggests --agent claude when only claude hook is missing" "$(json_path "$WORK/doctor.json" nextStep)" "run \`npx strict-git-repo init --agent claude\` to add the Claude Code Bash guard."
+contains "agent tool guard suggests --claude-hooks" "init --claude-hooks" "$json_detail"
+check "next step suggests --claude-hooks when only claude hook is missing" "$(json_path "$WORK/doctor.json" nextStep)" "run \`npx strict-git-repo init --claude-hooks\` to add Claude Code Bash hooks."
 
 fresh_dir="$WORK/doctor-fresh"
 new_git_repo "$fresh_dir"
@@ -877,8 +877,8 @@ cat > "$init_dir/.claude/settings.json" <<'JSON'
   }
 }
 JSON
-run_cli "$init_dir" init --yes --agent claude
-check_rc "init --yes --agent claude exits 0" 0 "$rc"
+run_cli "$init_dir" init --yes --claude-hooks
+check_rc "init --yes --claude-hooks exits 0" 0 "$rc"
 contains "init sets the hooks path" "hooks path set to .githooks" "$out"
 contains "init keeps existing AGENTS text" "keep this project rule" "$(cat "$init_dir/AGENTS.md")"
 check "init writes one managed AGENTS block" "$(grep -cF '<!-- strict-git-repo:begin -->' "$init_dir/AGENTS.md")" 1
@@ -918,8 +918,8 @@ check "init next step is clear" "$(json_path "$WORK/doctor.json" nextStep)" "non
 
 cp "$init_dir/AGENTS.md" "$WORK/agents.before"
 cp "$init_dir/.claude/settings.json" "$WORK/settings.before"
-run_cli "$init_dir" init --yes --agent claude
-check_rc "re-running init --agent claude exits 0" 0 "$rc"
+run_cli "$init_dir" init --yes --claude-hooks
+check_rc "re-running init --claude-hooks exits 0" 0 "$rc"
 check "re-running init is unchanged" "$(grep -c 'unchanged' <<<"$out")" 7
 check "re-running init keeps one AGENTS block" "$(grep -cF '<!-- strict-git-repo:begin -->' "$init_dir/AGENTS.md")" 1
 if cmp -s "$init_dir/AGENTS.md" "$WORK/agents.before"; then ok "re-running init does not rewrite AGENTS.md"; else bad "re-running init rewrote AGENTS.md"; fi
@@ -953,10 +953,10 @@ if [[ -e "$none_dir/.claude" ]]; then bad "explicit --agent none created .claude
 
 ci_dir="$WORK/init-ci"
 new_git_repo "$ci_dir"
-run_cli "$ci_dir" init --yes --ci
-check_rc "init --ci exits 0" 0 "$rc"
+run_cli "$ci_dir" init --yes --github-ci
+check_rc "init --github-ci exits 0" 0 "$rc"
 ci_file="$ci_dir/.github/workflows/git-guard.yml"
-if [[ -f "$ci_file" ]]; then ok "init --ci writes the workflow"; else bad "init --ci writes the workflow"; fi
+if [[ -f "$ci_file" ]]; then ok "init --github-ci writes the workflow"; else bad "init --github-ci writes the workflow"; fi
 contains "workflow names the check" "npx --yes strict-git-repo check" "$(cat "$ci_file")"
 contains "workflow passes the base ref from env" 'origin/$BASE_REF' "$(cat "$ci_file")"
 contains "workflow passes the PR title from env" '"$PR_TITLE"' "$(cat "$ci_file")"
@@ -966,6 +966,12 @@ if grep -Eq 'run:.*\$\{\{' "$ci_file"; then
 else
   ok "workflow keeps github expressions out of run"
 fi
+ci_alias_dir="$WORK/init-ci-alias"
+new_git_repo "$ci_alias_dir"
+run_cli "$ci_alias_dir" init --yes --ci --agent claude
+check_rc "legacy --ci and --agent claude aliases still exit 0" 0 "$rc"
+if [[ -f "$ci_alias_dir/.github/workflows/git-guard.yml" ]]; then ok "legacy --ci alias writes workflow"; else bad "legacy --ci alias writes workflow"; fi
+if [[ -f "$ci_alias_dir/.claude/settings.json" ]]; then ok "legacy --agent claude alias writes settings"; else bad "legacy --agent claude alias writes settings"; fi
 
 conflict_dir="$WORK/init-conflict"
 new_git_repo "$conflict_dir"
@@ -987,7 +993,7 @@ new_git_repo "$bad_json"
 mkdir -p "$bad_json/.claude"
 printf '{' > "$bad_json/.claude/settings.json"
 cp "$bad_json/.claude/settings.json" "$WORK/bad-settings.before"
-run_cli "$bad_json" init --yes --agent claude
+run_cli "$bad_json" init --yes --claude-hooks
 check_rc "invalid settings fail the init" 1 "$rc"
 contains "invalid settings are named" "invalid .claude/settings.json" "$out"
 if cmp -s "$bad_json/.claude/settings.json" "$WORK/bad-settings.before"; then ok "invalid settings are not clobbered"; else bad "invalid settings were rewritten"; fi
@@ -1006,7 +1012,7 @@ for fallback in strict-git-repo npx; do
   printf '#!/bin/sh\necho "unexpected fallback: %s" >&2\nexit 99\n' "$fallback" > "$self_host_tools/$fallback"
   chmod +x "$self_host_tools/$fallback"
 done
-run_cli "$self_host_dir" init --yes --agent claude
+run_cli "$self_host_dir" init --yes --claude-hooks
 check_rc "self-host init exits 0" 0 "$rc"
 printf 'seed\n' > "$self_host_dir/README"
 git -C "$self_host_dir" add README
@@ -1224,7 +1230,7 @@ fi
 # ---------------------------------------------------------------- agent guard
 agent_dir="$WORK/agent-guard"
 new_git_repo "$agent_dir"
-run_cli "$agent_dir" init --yes --agent claude
+run_cli "$agent_dir" init --yes --claude-hooks
 printf 'agent\n' > "$agent_dir/README"
 git -C "$agent_dir" add README
 run_in "$agent_dir" git commit -m "feat: bootstrap"
