@@ -1,0 +1,226 @@
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import path from "node:path";
+import { gitAt } from "../guard-checks.mjs";
+
+const LABELS = {
+  agentInstructions: "agent instructions",
+  localHooks: "local git hooks",
+  agentToolGuard: "agent tool guard",
+};
+
+const HOOKS = ["pre-commit", "commit-msg", "pre-push"];
+const GUIDANCE = [
+  /<!--\s*strict-git-repo:begin\s*-->/,
+  /conventional commits?/i,
+  /chore\(release\)/i,
+  /commit directly/i,
+  /\bversion fields?\b/i,
+  /core\.hooksPath/i,
+  /do not (?:hand-)?edit/i,
+];
+
+function git(cwd, args) {
+  try {
+    return gitAt(cwd, args, { allowFail: true });
+  } catch (error) {
+    return { status: 1, stdout: "", stderr: error.message };
+  }
+}
+
+function check(id, status, detail) {
+  return { id, label: LABELS[id], status, detail };
+}
+
+function toplevel(cwd) {
+  const result = git(cwd, ["rev-parse", "--show-toplevel"]);
+  return result.status === 0 ? result.stdout.trim() : cwd;
+}
+
+function readText(file) {
+  try {
+    const text = readFileSync(file, "utf8");
+    return text.length > 200000 ? text.slice(0, 200000) : text;
+  } catch {
+    return null;
+  }
+}
+
+function walkRules(dir, acc, depth) {
+  if (depth > 3 || acc.length >= 40) return;
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (acc.length >= 40) return;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walkRules(full, acc, depth + 1);
+    else if (entry.isFile() && /\.(md|mdc|markdown|txt)$/i.test(entry.name)) acc.push(full);
+  }
+}
+
+function rel(root, file) {
+  const relative = path.relative(root, file);
+  return relative.startsWith(`..${path.sep}`) ? file : relative.split(path.sep).join("/");
+}
+
+function listPhrase(names, singular, plural) {
+  if (names.length === 1) return `${names[0]} ${singular}`;
+  if (names.length === 2) return `${names[0]} and ${names[1]} ${plural}`;
+  return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]} ${plural}`;
+}
+
+function agentInstructions(root) {
+  const files = [];
+  for (const name of ["AGENTS.md", "CLAUDE.md", ".cursorrules"]) {
+    const file = path.join(root, name);
+    if (existsSync(file)) files.push(file);
+  }
+  const rules = [];
+  walkRules(path.join(root, ".cursor", "rules"), rules, 0);
+  files.push(...rules);
+  if (files.length === 0) {
+    return check("agentInstructions", "MISS", "no Git workflow rules found in AGENTS.md / CLAUDE.md / .cursor/rules");
+  }
+  const matched = [];
+  for (const file of files) {
+    const text = readText(file);
+    if (text == null) continue;
+    if (!GUIDANCE.some((pattern) => pattern.test(text))) continue;
+    matched.push({
+      name: rel(root, file),
+      block: /<!--\s*strict-git-repo:begin\s*-->/.test(text),
+    });
+  }
+  if (matched.length > 0) {
+    const blocks = matched.filter((hit) => hit.block);
+    if (blocks.length > 0) {
+      return check("agentInstructions", "PASS", `strict-git-repo block in ${blocks[0].name}`);
+    }
+    const names = [...new Set(matched.map((hit) => hit.name.split("/")[0] === ".cursor" ? ".cursor/rules" : hit.name))];
+    return check("agentInstructions", "PASS", `Git workflow rules found in ${names.join(", ")}`);
+  }
+  const names = [...new Set(files.map((file) => {
+    const relative = rel(root, file);
+    return relative.startsWith(".cursor/") ? ".cursor/rules" : relative;
+  }))];
+  return check("agentInstructions", "WARN", `${listPhrase(names, "has", "have")} no Git workflow rules`);
+}
+
+function hookFile(dir, name) {
+  const file = path.join(dir, name);
+  if (!existsSync(file)) return null;
+  try {
+    const stat = statSync(file);
+    const executable = Boolean(stat.mode & 0o111);
+    let managed = false;
+    const text = readText(file);
+    if (text && text.includes("strict-git-repo")) managed = true;
+    return { name, executable, managed };
+  } catch {
+    return { name, executable: false, managed: false };
+  }
+}
+
+function localHooks(root) {
+  const configured = git(root, ["config", "--get", "core.hooksPath"]);
+  let dir = null;
+  if (configured.status === 0 && configured.stdout.trim()) {
+    const value = configured.stdout.trim();
+    dir = path.resolve(root, value);
+    if (!existsSync(dir)) {
+      return check("localHooks", "MISS", "core.hooksPath is set but the directory is missing");
+    }
+  } else {
+    const hooks = git(root, ["rev-parse", "--git-path", "hooks"]);
+    if (hooks.status !== 0) return check("localHooks", "MISS", "no pre-commit / commit-msg guard active");
+    dir = path.resolve(root, hooks.stdout.trim());
+  }
+  const found = HOOKS.map((name) => hookFile(dir, name)).filter(Boolean);
+  const active = found.filter((hook) => hook.executable);
+  if (active.length === 0 && found.length === 0) {
+    return check("localHooks", "MISS", "no pre-commit / commit-msg guard active");
+  }
+  if (active.length === 0) {
+    return check("localHooks", "WARN", `${found.map((hook) => hook.name).join(", ")} exist but are not executable`);
+  }
+  const managed = active.some((hook) => hook.managed);
+  const suffix = managed ? " (strict-git-repo)" : "";
+  if (active.length === HOOKS.length) {
+    return check("localHooks", "PASS", `pre-commit, commit-msg, and pre-push${suffix}`);
+  }
+  const missing = HOOKS.filter((name) => !active.some((hook) => hook.name === name));
+  return check("localHooks", "WARN", `only ${active.map((hook) => hook.name).join(", ")} active; missing ${missing.join(", ")}`);
+}
+
+function commandText(hook) {
+  if (typeof hook === "string") return hook;
+  if (hook && typeof hook.command === "string") return hook.command;
+  return "";
+}
+
+function bashGuard(settings) {
+  const entries = settings?.hooks?.PreToolUse;
+  const list = Array.isArray(entries) ? entries : [];
+  for (const entry of list) {
+    const matcher = String(entry?.matcher ?? "");
+    if (!/\bBash\b/.test(matcher)) continue;
+    const hooks = Array.isArray(entry?.hooks) ? entry.hooks : [];
+    const commands = hooks.map(commandText).join("\n");
+    if (/strict-git-repo/.test(commands)) return "strict-git-repo";
+    if (/\bgit\b/.test(commands) && /--no-verify|\bpush\b|\bcommit\b|hooksPath|HUSKY|LEFTHOOK/.test(commands)) {
+      return "git";
+    }
+  }
+  return null;
+}
+
+function readSettings(file) {
+  if (!existsSync(file)) return { missing: true };
+  try {
+    return { settings: JSON.parse(readFileSync(file, "utf8")) };
+  } catch {
+    return { invalid: true };
+  }
+}
+
+function agentToolGuard(root) {
+  const files = [".claude/settings.json", ".claude/settings.local.json"];
+  let invalid = null;
+  for (const name of files) {
+    const loaded = readSettings(path.join(root, name));
+    if (loaded.invalid) {
+      invalid = invalid || `${name} is invalid JSON`;
+      continue;
+    }
+    if (loaded.missing) continue;
+    const guard = bashGuard(loaded.settings);
+    if (guard === "strict-git-repo") {
+      return check("agentToolGuard", "PASS", "PreToolUse Bash hook calls strict-git-repo");
+    }
+    if (guard === "git") {
+      return check("agentToolGuard", "PASS", "PreToolUse Bash hook guards git commands");
+    }
+  }
+  if (invalid) return check("agentToolGuard", "MISS", invalid);
+  return check("agentToolGuard", "MISS", "no PreToolUse hook blocking --no-verify or direct push to main");
+}
+
+export function auditLocal({ cwd = process.cwd() } = {}) {
+  try {
+    const inside = git(cwd, ["rev-parse", "--is-inside-work-tree"]);
+    const root = inside.status === 0 && inside.stdout.trim() === "true" ? toplevel(cwd) : cwd;
+    return {
+      checks: [
+        agentInstructions(root),
+        localHooks(root),
+        agentToolGuard(root),
+      ],
+    };
+  } catch (error) {
+    const detail = error.message || "local check failed";
+    return { checks: Object.keys(LABELS).map((id) => check(id, "INFO", detail)) };
+  }
+}
