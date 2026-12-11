@@ -22,6 +22,7 @@ GitHub branch protection without changing the repository.
 
 doctor options:
   --commits <n>           commits to scan (default: 30)
+  --since <ref>           only audit commits and tags after <ref>
   --branch <name>         main branch to audit
   --json                  print machine-readable output
   --offline               skip GitHub checks
@@ -292,6 +293,7 @@ function commandDoctor() {
   let json = false;
   let offline = false;
   let strict = false;
+  let since = null;
   for (let index = 1; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--json") json = true;
@@ -304,6 +306,9 @@ function commandDoctor() {
       commits = Number(value);
     } else if (arg === "--branch") {
       branch = valueAfter(arg, index);
+      index += 1;
+    } else if (arg === "--since") {
+      since = valueAfter(arg, index);
       index += 1;
     } else if (arg === "-h" || arg === "--help") {
       console.log(HELP);
@@ -319,6 +324,7 @@ function commandDoctor() {
     json,
     offline,
     strict,
+    since,
   });
   return result.exitCode;
 }

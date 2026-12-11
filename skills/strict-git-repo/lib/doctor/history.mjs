@@ -26,8 +26,8 @@ function git(cwd, args) {
   }
 }
 
-function check(id, status, detail) {
-  return { id, label: LABELS[id], status, detail };
+function check(id, status, detail, extra = {}) {
+  return { id, label: LABELS[id], status, detail, ...extra };
 }
 
 function fallback(detail) {
@@ -102,9 +102,15 @@ function integrated(commit) {
     || /^Merge\b/.test(commit.subject);
 }
 
-function branchWorkflow({ commits, total, branch, trunk, dirty }) {
-  if (commits.length === 0) return check("branchWorkflow", "INFO", "no commits yet");
-  if (total <= 3) {
+function branchWorkflow({ commits, total, branch, trunk, dirty, since = null }) {
+  if (commits.length === 0) {
+    if (since) {
+      if (trunk && dirty) return check("branchWorkflow", "WARN", `uncommitted changes on ${branch}`);
+      return check("branchWorkflow", "INFO", `no commits since ${since}`);
+    }
+    return check("branchWorkflow", "INFO", "no commits yet");
+  }
+  if (!since && total <= 3) {
     return check("branchWorkflow", "PASS", `${total} commit${total === 1 ? "" : "s"} on a new repository`);
   }
   const direct = commits.filter(landedDirectly).length;
@@ -125,7 +131,8 @@ function branchWorkflow({ commits, total, branch, trunk, dirty }) {
   return check("branchWorkflow", warn ? "WARN" : "PASS", detail);
 }
 
-function commitMessages(commits) {
+function commitMessages(commits, since = null) {
+  if (commits.length === 0 && since) return check("commitMessages", "INFO", `no commits since ${since}`);
   if (commits.length === 0) return check("commitMessages", "INFO", "no commits to check");
   const bad = commits.filter((commit) => !isConventionalSubject(commit.subject, {
     allowMerge: commit.parents.length > 1,
@@ -173,21 +180,30 @@ function unique(values) {
 function versionHygiene(root, commits) {
   const files = trackedVersionFiles(root);
   const offenders = [];
-  for (const commit of commits) {
+  let cleanReleaseIdx = -1;
+  let cleanReleaseVersion = null;
+  for (let index = 0; index < commits.length; index += 1) {
+    const commit = commits[index];
     let change;
     try {
       change = checkCommitVersionChange(root, commit.sha);
     } catch (error) {
       offenders.push({
         sha: commit.sha,
+        index,
         kind: "snapshot",
         file: null,
         message: error.message,
       });
       continue;
     }
+    const releaseVersion = isReleaseSubject(commit.subject);
+    if (cleanReleaseIdx === -1 && releaseVersion && change.issues.length === 0) {
+      cleanReleaseIdx = index;
+      cleanReleaseVersion = `v${releaseVersion}`;
+    }
     for (const issue of change.issues) {
-      offenders.push({ sha: commit.sha, kind: issue.kind, file: issue.file, message: issue.message });
+      offenders.push({ sha: commit.sha, index, kind: issue.kind, file: issue.file, message: issue.message });
     }
   }
   const worktree = files.length > 0 ? worktreeVersions(root, files) : null;
@@ -230,6 +246,17 @@ function versionHygiene(root, commits) {
   }
   for (const issue of other.slice(0, 2)) parts.push(issue.message);
   if (worktree?.error && !parts.some((part) => part.includes(worktree.error))) parts.push(worktree.error);
+  const legacyOnly = !worktree?.error
+    && cleanReleaseIdx >= 0
+    && offenders.every((issue) => issue.index > cleanReleaseIdx);
+  if (legacyOnly) {
+    return check(
+      "versionHygiene",
+      "WARN",
+      `clean since ${cleanReleaseVersion}; older history: ${parts.join("; ")}`,
+      { older: true },
+    );
+  }
   return check("versionHygiene", "FAIL", parts.join("; ") || "version history has problems");
 }
 
@@ -239,12 +266,21 @@ function tagSpan(tags) {
   return `${sorted[0]}..${sorted[sorted.length - 1]}`;
 }
 
-function releaseTags(cwd, branch) {
-  const listed = git(cwd, ["tag", "-l", "v*", "--sort=-creatordate", "--format=%(refname:short)"]);
+function releaseTags(cwd, branch, { sinceSha = null, since = null } = {}) {
+  const listed = git(cwd, ["tag", "-l", "v*", "--format=%(refname:short)"]);
   if (listed.status !== 0) return check("releaseTags", "INFO", "no v* tags yet");
-  const tags = listed.stdout.split("\n").map((line) => line.trim())
-    .filter((tag) => /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(tag))
-    .slice(0, 10);
+  let tags = listed.stdout.split("\n").map((line) => line.trim())
+    .filter((tag) => /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(tag));
+  if (sinceSha) {
+    tags = tags.filter((tag) => git(cwd, [
+      "merge-base",
+      "--is-ancestor",
+      sinceSha,
+      `${tag}^{commit}`,
+    ]).status === 0);
+    if (tags.length === 0) return check("releaseTags", "INFO", `no v* tags since ${since}`);
+  }
+  tags = tags.sort((left, right) => compareVersions(right.slice(1), left.slice(1))).slice(0, 10);
   if (tags.length === 0) return check("releaseTags", "INFO", "no v* tags yet");
   const bad = [];
   const warned = [];
@@ -267,6 +303,18 @@ function releaseTags(cwd, branch) {
     return check("releaseTags", "PASS", `${tags.length} ${noun} (${tagSpan(tags)}), ${match}`);
   }
   if (bad.length > 0) {
+    const latest = tags[0];
+    const latestPassed = !bad.some((item) => item.tag === latest)
+      && !warned.some((item) => item.tag === latest);
+    const olderBad = bad.every((item) => (
+      item.tag !== latest && compareVersions(item.tag.slice(1), latest.slice(1)) < 0
+    ));
+    if (latestPassed && olderBad) {
+      const detail = bad.length === 1
+        ? `latest tag ${latest} matches its release commit; older ${bad[0].tag}: ${bad[0].message.replace(/^tag [^:]+:\s*/, "")}`
+        : `latest tag ${latest} matches its release commit; ${bad.length} older tags are misaligned (${shortList(bad.map((item) => item.tag))})`;
+      return check("releaseTags", "WARN", detail, { older: true });
+    }
     const detail = bad.length === 1
       ? (bad[0].message.startsWith("tag ") ? bad[0].message : `${bad[0].tag}: ${bad[0].message}`)
       : `${bad.length} of ${tags.length} tags are misaligned (${shortList(bad.map((item) => item.tag))})`;
@@ -278,8 +326,9 @@ function releaseTags(cwd, branch) {
   return check("releaseTags", "WARN", detail);
 }
 
-export function auditHistory({ cwd = process.cwd(), branch = null, limit = 30 } = {}) {
+export function auditHistory({ cwd = process.cwd(), branch = null, limit = 30, since = null } = {}) {
   const safeLimit = Number.isFinite(limit) && limit >= 0 ? Math.floor(limit) : 30;
+  const sinceRef = typeof since === "string" && since.trim() ? since.trim() : null;
   try {
     const inside = git(cwd, ["rev-parse", "--is-inside-work-tree"]);
     if (inside.status !== 0 || inside.stdout.trim() !== "true") return fallback("not a git repository");
@@ -287,6 +336,12 @@ export function auditHistory({ cwd = process.cwd(), branch = null, limit = 30 } 
     const trunkName = defaultBranch(root);
     const targetName = branch || trunkName;
     const resolved = resolveRev(root, targetName);
+    let sinceSha = null;
+    if (sinceRef) {
+      const base = git(root, ["rev-parse", "--verify", "--quiet", `${sinceRef}^{commit}`]);
+      if (base.status !== 0) return { error: `unknown --since ref: ${sinceRef}` };
+      sinceSha = base.stdout.trim();
+    }
     const head = git(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
     if (head.status !== 0) {
       return {
@@ -300,7 +355,7 @@ export function auditHistory({ cwd = process.cwd(), branch = null, limit = 30 } 
         ],
       };
     }
-    const commits = loadCommits(root, resolved.rev, safeLimit);
+    const commits = loadCommits(root, sinceSha ? `${sinceSha}..${resolved.rev}` : resolved.rev, safeLimit);
     if (commits == null) return fallback(`cannot read commits on ${resolved.name}`);
     const count = git(root, ["rev-list", "--count", resolved.rev]);
     const total = count.status === 0 ? Number(count.stdout.trim()) || commits.length : commits.length;
@@ -313,10 +368,10 @@ export function auditHistory({ cwd = process.cwd(), branch = null, limit = 30 } 
       examined: commits.length,
       branch: resolved.name,
       checks: [
-        branchWorkflow({ commits, total, branch: resolved.name, trunk, dirty }),
-        commitMessages(commits),
+        branchWorkflow({ commits, total, branch: resolved.name, trunk, dirty, since: sinceRef }),
+        commitMessages(commits, sinceRef),
         versionHygiene(root, commits),
-        releaseTags(root, resolved.name),
+        releaseTags(root, resolved.name, { sinceSha, since: sinceRef }),
       ],
     };
   } catch (error) {

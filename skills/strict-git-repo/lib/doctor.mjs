@@ -47,6 +47,19 @@ function nextStep(checks) {
   if (missing.length > 0) {
     return "run `npx strict-git-repo init` to set up solo Git workflow guardrails.";
   }
+  const guardrailsActive = ["agentInstructions", "localHooks", "agentToolGuard"]
+    .every((id) => items[id]?.status === "PASS");
+  const hasFailure = checks.some((item) => item.status === "FAIL");
+  const olderLegacyWarning = ["versionHygiene", "releaseTags"]
+    .some((id) => items[id]?.status === "WARN" && items[id].older);
+  if (guardrailsActive && !hasFailure) {
+    if (items.branchWorkflow?.status === "WARN") {
+      return "branch off main for changes: `git switch -c feat/<name>`.";
+    }
+    if (olderLegacyWarning) {
+      return "local guardrails are active; older history issues will age out over time.";
+    }
+  }
   if (items.versionHygiene?.status === "FAIL") {
     return "stop hand-editing version fields; use `npx strict-git-repo release` for version bumps.";
   }
@@ -89,6 +102,7 @@ export function runDoctor({
   json = false,
   offline = false,
   strict = false,
+  since = null,
 } = {}) {
   const limit = Number.isFinite(commits) && commits >= 0 ? Math.floor(commits) : 30;
   let inside = false;
@@ -113,7 +127,10 @@ export function runDoctor({
 
   try {
     const branchName = branch || mainBranch(cwd);
-    const history = auditHistory({ cwd, branch: branchName, limit });
+    const history = auditHistory({ cwd, branch: branchName, limit, since });
+    if (history.error) {
+      return emit({ ok: false, error: history.error, exitCode: 1 }, json);
+    }
     const local = auditLocal({ cwd, branch: history.branch || branchName });
     const slug = repoSlug(cwd);
     const remote = auditRemote({
@@ -136,6 +153,7 @@ export function runDoctor({
       branch: history.branch || branchName,
       commits: limit,
       examined: history.examined ?? 0,
+      since: since || null,
       offline: Boolean(offline),
       groups,
       summary,

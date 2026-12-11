@@ -113,9 +113,13 @@ export function printDoctorReport(report) {
   const name = report.name || report.repo || "repository";
   const branch = report.branch || "unknown";
   const examined = report.examined ?? 0;
-  const windowText = examined === 0
-    ? "no commits yet"
-    : `last ${examined} commit${examined === 1 ? "" : "s"}`;
+  const windowText = report.since
+    ? (examined === 0
+      ? `0 commits since ${report.since}`
+      : `last ${examined} commit${examined === 1 ? "" : "s"} since ${report.since}`)
+    : (examined === 0
+      ? "no commits yet"
+      : `last ${examined} commit${examined === 1 ? "" : "s"}`);
   console.log(`${style.bold("strict-git-repo doctor")} ${style.dim("(read-only)")}`);
   console.log(`${"repo".padEnd(18)}${name} (${branch}, ${windowText})`);
   console.log();
