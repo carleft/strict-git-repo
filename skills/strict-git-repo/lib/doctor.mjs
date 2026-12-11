@@ -42,13 +42,17 @@ function byId(checks) {
 
 function nextStep(checks) {
   const items = byId(checks);
-  const missing = ["agentInstructions", "localHooks", "agentToolGuard"]
+  const missingCore = ["agentInstructions", "localHooks"]
     .filter((id) => items[id]?.status === "MISS");
-  if (missing.length > 0) {
+  if (missingCore.length > 0) {
     return "run `npx strict-git-repo init` to set up solo Git workflow guardrails.";
   }
-  const guardrailsActive = ["agentInstructions", "localHooks", "agentToolGuard"]
-    .every((id) => items[id]?.status === "PASS");
+  if (items.agentToolGuard?.status === "MISS") {
+    return "run `npx strict-git-repo init --agent claude` to add the Claude Code Bash guard.";
+  }
+  const guardrailsActive = ["agentInstructions", "localHooks"]
+    .every((id) => items[id]?.status === "PASS")
+    && items.agentToolGuard?.status !== "MISS";
   const hasFailure = checks.some((item) => item.status === "FAIL");
   const olderLegacyWarning = ["versionHygiene", "releaseTags"]
     .some((id) => items[id]?.status === "WARN" && items[id].older);

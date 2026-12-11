@@ -33,13 +33,13 @@ init writes a small solo workflow and sets git config core.hooksPath .githooks:
   .githooks/pre-commit
   .githooks/commit-msg
   .githooks/pre-push
-  .githooks/strict-git-repo-agent-guard   unless --agent none
-  .claude/settings.json                   merged; unless --agent none
+  .githooks/strict-git-repo-agent-guard   only with --agent claude
+  .claude/settings.json                   merged; only with --agent claude
   .github/workflows/git-guard.yml         only with --ci
 
 init options:
   --branch <name>         main branch (default: remote default, main, or master)
-  --agent <claude|none>   agent command guard (default: claude)
+  --agent <none|claude>   agent command guard (default: none)
   --ci                    add a pull_request workflow that runs check
   --dry-run               show the plan without writing
   --force                 replace a differing unmanaged hook or workflow
@@ -148,7 +148,7 @@ async function commandInit() {
   const plan = planInit({
     target: defaults.target,
     branch: options.branch ?? defaults.branch,
-    agent: options.agent ?? "claude",
+    agent: options.agent ?? "none",
     ci: options.ci === true,
     force: options.force === true,
   });

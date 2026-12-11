@@ -201,7 +201,7 @@ function validateBranch(target, branch) {
 export function planInit({
   target,
   branch,
-  agent = "claude",
+  agent = "none",
   ci = false,
   force = false,
 } = {}) {
