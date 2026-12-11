@@ -75,7 +75,7 @@ npx strict-git-repo init
 
 | 命令 | 作用 | 常用参数 |
 | --- | --- | --- |
-| `doctor [dir]` | 只读检查 Git 历史、本地/Agent 拦截与远端保护 | `--commits N`、`--branch`、`--json`、`--offline`、`--strict` |
+| `doctor [dir]` | 只读检查 Git 历史、本地/Agent 拦截与远端保护 | `--commits N`、`--since <ref>`、`--branch`、`--json`、`--offline`、`--strict` |
 | `init [dir]` | 安装本地工作流配置并跑一次 `doctor` | `--branch`、`--agent claude\|none`、`--ci`、`--dry-run`、`--force`、`--yes` |
 | `release [bump]` | 同步更新版本号、写入 `CHANGELOG.md`、提交并打 `vX.Y.Z` 标签（不自动推送） | `patch\|minor\|major\|x.y.z`、`--dry-run`、`--no-changelog`、`--no-tag` |
 | `check` | 开 PR 前检查提交记录、PR 标题、版本改动和标签 | `--base <ref>`、`--range <a..b>`、`--pr-title`、`--tag`、`--json` |
@@ -83,6 +83,9 @@ npx strict-git-repo init
 ```bash
 # 只检测，不改动任何文件
 npx strict-git-repo doctor --offline
+
+# 只检测某个基线标签之后的提交和标签
+npx strict-git-repo doctor --since v0.4.0
 
 # 预览下一次版本号和自动生成的 CHANGELOG.md
 npx strict-git-repo release minor --dry-run

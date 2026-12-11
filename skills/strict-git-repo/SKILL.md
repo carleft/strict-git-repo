@@ -27,7 +27,10 @@ anything. It reports:
 - Remote GitHub protection when available. Without `gh`, a remote, or network
   access it reports `SKIP` or `INFO` instead of failing.
 
-Useful flags: `--commits N`, `--branch`, `--json`, `--offline`, `--strict`.
+Useful flags: `--commits N`, `--since <ref>`, `--branch`, `--json`, `--offline`,
+`--strict`. Older pre-release issues that predate a clean latest release are
+reported as `WARN` instead of a blocking `FAIL`, and `--since <ref>` scopes the
+audit to commits and tags after a baseline ref.
 Exit code is 0 unless `--strict` is passed and a check fails.
 
 ## 2. Install the workflow with `init`
