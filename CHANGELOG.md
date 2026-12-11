@@ -2,6 +2,19 @@
 
 <!-- releases -->
 
+## v0.4.2 (2026-12-11)
+
+### Features
+
+- **init**: use explicit --claude-hooks and --github-ci flags (`24b3737`)
+- **init**: make .claude hook opt-in via --agent claude (`9d4eba2`)
+
+### Other
+
+- **init**: remove legacy --agent and --ci flags (`4ef3c10`)
+- update --agent claude opt-in docs and remove unused .claude files (`ed6f861`)
+- **init**: cover default --agent none and optional agent tool guard (`7d20913`)
+
 ## v0.4.1 (2026-12-11)
 
 ### Features
