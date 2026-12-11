@@ -102,8 +102,8 @@ function printPlan(plan) {
   section("Init");
   kv("target", plan.target);
   kv("branch", plan.branch);
-  kv("claude hooks", plan.agent === "claude" ? "on" : "off");
-  kv("github ci", plan.ci ? "on" : "off");
+  kv("claude hooks", plan.claudeHooks ? "on" : "off");
+  kv("github ci", plan.githubCi ? "on" : "off");
   blank();
   for (const action of plan.actions) {
     const paint = STATUS_STYLE[action.status] || ((text) => text);
@@ -120,12 +120,8 @@ function parseInitArgs(start) {
     else if (arg === "--branch") {
       options.branch = valueAfter(arg, index);
       index += 1;
-    } else if (arg === "--claude-hooks") {
-      options.agent = "claude";
-    } else if (arg === "--agent") {
-      options.agent = valueAfter(arg, index);
-      index += 1;
-    } else if (arg === "--github-ci" || arg === "--ci") options.ci = true;
+    } else if (arg === "--claude-hooks") options.claudeHooks = true;
+    else if (arg === "--github-ci") options.githubCi = true;
     else if (arg === "--force") options.force = true;
     else if (arg === "--dry-run") options.dryRun = true;
     else if (arg === "-h" || arg === "--help") {
@@ -150,8 +146,8 @@ async function commandInit() {
   const plan = planInit({
     target: defaults.target,
     branch: options.branch ?? defaults.branch,
-    agent: options.agent ?? "none",
-    ci: options.ci === true,
+    claudeHooks: options.claudeHooks === true,
+    githubCi: options.githubCi === true,
     force: options.force === true,
   });
   printPlan(plan);
@@ -174,8 +170,8 @@ async function commandInit() {
   const result = init({
     target: defaults.target,
     branch: plan.branch,
-    agent: plan.agent,
-    ci: plan.ci,
+    claudeHooks: plan.claudeHooks,
+    githubCi: plan.githubCi,
     force: options.force === true,
   });
   blank();

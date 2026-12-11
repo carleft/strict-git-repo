@@ -947,9 +947,6 @@ check_id "default init satisfies agent instructions" agentInstructions PASS
 check_id "default init satisfies local hooks" localHooks PASS
 check_id "default init keeps agent tool guard optional" agentToolGuard INFO
 check "default init next step is clear" "$(json_path "$WORK/doctor.json" nextStep)" "none."
-run_cli "$none_dir" init --yes --agent none
-check_rc "explicit init --agent none exits 0" 0 "$rc"
-if [[ -e "$none_dir/.claude" ]]; then bad "explicit --agent none created .claude"; else ok "explicit --agent none skips .claude"; fi
 
 ci_dir="$WORK/init-ci"
 new_git_repo "$ci_dir"
@@ -966,12 +963,12 @@ if grep -Eq 'run:.*\$\{\{' "$ci_file"; then
 else
   ok "workflow keeps github expressions out of run"
 fi
-ci_alias_dir="$WORK/init-ci-alias"
-new_git_repo "$ci_alias_dir"
-run_cli "$ci_alias_dir" init --yes --ci --agent claude
-check_rc "legacy --ci and --agent claude aliases still exit 0" 0 "$rc"
-if [[ -f "$ci_alias_dir/.github/workflows/git-guard.yml" ]]; then ok "legacy --ci alias writes workflow"; else bad "legacy --ci alias writes workflow"; fi
-if [[ -f "$ci_alias_dir/.claude/settings.json" ]]; then ok "legacy --agent claude alias writes settings"; else bad "legacy --agent claude alias writes settings"; fi
+run_cli "$ci_dir" init --yes --ci
+check_rc "removed --ci flag fails cleanly" 1 "$rc"
+contains "removed --ci flag is reported unknown" 'unknown option "--ci"' "$out"
+run_cli "$ci_dir" init --yes --agent claude
+check_rc "removed --agent flag fails cleanly" 1 "$rc"
+contains "removed --agent flag is reported unknown" 'unknown option "--agent"' "$out"
 
 conflict_dir="$WORK/init-conflict"
 new_git_repo "$conflict_dir"
