@@ -287,8 +287,18 @@ check_id "empty repo release tags" releaseTags INFO
 contains "empty repo has no tags" "no v* tags yet" "$json_detail"
 check_id "missing agent instructions" agentInstructions MISS
 check_id "missing local hooks" localHooks MISS
-check_id "missing agent tool guard" agentToolGuard MISS
+check_id "optional agent tool guard without .claude" agentToolGuard INFO
+contains "optional agent tool guard mentions --agent claude" "--agent claude" "$json_detail"
 check "empty repo next step is init" "$(json_path "$WORK/doctor.json" nextStep)" "run \`npx strict-git-repo init\` to set up solo Git workflow guardrails."
+
+claude_hint_dir="$WORK/doctor-claude-hint"
+new_git_repo "$claude_hint_dir"
+run_cli "$claude_hint_dir" init --yes
+mkdir -p "$claude_hint_dir/.claude"
+doctor_json "$claude_hint_dir" --offline
+check_id "agent tool guard misses when .claude exists without hook" agentToolGuard MISS
+contains "agent tool guard suggests --agent claude" "init --agent claude" "$json_detail"
+check "next step suggests --agent claude when only claude hook is missing" "$(json_path "$WORK/doctor.json" nextStep)" "run \`npx strict-git-repo init --agent claude\` to add the Claude Code Bash guard."
 
 fresh_dir="$WORK/doctor-fresh"
 new_git_repo "$fresh_dir"
@@ -867,8 +877,8 @@ cat > "$init_dir/.claude/settings.json" <<'JSON'
   }
 }
 JSON
-run_cli "$init_dir" init --yes
-check_rc "init --yes exits 0" 0 "$rc"
+run_cli "$init_dir" init --yes --agent claude
+check_rc "init --yes --agent claude exits 0" 0 "$rc"
 contains "init sets the hooks path" "hooks path set to .githooks" "$out"
 contains "init keeps existing AGENTS text" "keep this project rule" "$(cat "$init_dir/AGENTS.md")"
 check "init writes one managed AGENTS block" "$(grep -cF '<!-- strict-git-repo:begin -->' "$init_dir/AGENTS.md")" 1
@@ -908,8 +918,8 @@ check "init next step is clear" "$(json_path "$WORK/doctor.json" nextStep)" "non
 
 cp "$init_dir/AGENTS.md" "$WORK/agents.before"
 cp "$init_dir/.claude/settings.json" "$WORK/settings.before"
-run_cli "$init_dir" init --yes
-check_rc "re-running init exits 0" 0 "$rc"
+run_cli "$init_dir" init --yes --agent claude
+check_rc "re-running init --agent claude exits 0" 0 "$rc"
 check "re-running init is unchanged" "$(grep -c 'unchanged' <<<"$out")" 7
 check "re-running init keeps one AGENTS block" "$(grep -cF '<!-- strict-git-repo:begin -->' "$init_dir/AGENTS.md")" 1
 if cmp -s "$init_dir/AGENTS.md" "$WORK/agents.before"; then ok "re-running init does not rewrite AGENTS.md"; else bad "re-running init rewrote AGENTS.md"; fi
@@ -922,16 +932,24 @@ doctor_json "$init_dir" --offline
 check_id "non-executable hooks warn" localHooks WARN
 contains "non-executable hooks are named" "exist but are not executable" "$json_detail"
 
-none_dir="$WORK/init-none"
+none_dir="$WORK/init-default-none"
 new_git_repo "$none_dir"
-run_cli "$none_dir" init --yes --agent none
-check_rc "init --agent none exits 0" 0 "$rc"
-check "agent none still sets hooksPath" "$(git -C "$none_dir" config --get core.hooksPath)" ".githooks"
-if [[ -e "$none_dir/.githooks/strict-git-repo-agent-guard" ]]; then bad "agent none wrote the agent guard"; else ok "agent none skips the agent guard"; fi
-if [[ -e "$none_dir/.claude/settings.json" ]]; then bad "agent none wrote settings"; else ok "agent none skips settings"; fi
+run_cli "$none_dir" init --yes
+check_rc "default init --yes exits 0" 0 "$rc"
+check "default init still sets hooksPath" "$(git -C "$none_dir" config --get core.hooksPath)" ".githooks"
+if [[ -e "$none_dir/.githooks/strict-git-repo-agent-guard" ]]; then bad "default init wrote the agent guard"; else ok "default init skips the agent guard"; fi
+if [[ -e "$none_dir/.claude" ]]; then bad "default init created .claude"; else ok "default init skips .claude"; fi
 for hook in pre-commit commit-msg pre-push; do
-  if [[ -x "$none_dir/.githooks/$hook" ]]; then ok "agent none still installs $hook"; else bad "agent none still installs $hook"; fi
+  if [[ -x "$none_dir/.githooks/$hook" ]]; then ok "default init installs $hook"; else bad "default init installs $hook"; fi
 done
+doctor_json "$none_dir" --offline
+check_id "default init satisfies agent instructions" agentInstructions PASS
+check_id "default init satisfies local hooks" localHooks PASS
+check_id "default init keeps agent tool guard optional" agentToolGuard INFO
+check "default init next step is clear" "$(json_path "$WORK/doctor.json" nextStep)" "none."
+run_cli "$none_dir" init --yes --agent none
+check_rc "explicit init --agent none exits 0" 0 "$rc"
+if [[ -e "$none_dir/.claude" ]]; then bad "explicit --agent none created .claude"; else ok "explicit --agent none skips .claude"; fi
 
 ci_dir="$WORK/init-ci"
 new_git_repo "$ci_dir"
@@ -969,7 +987,7 @@ new_git_repo "$bad_json"
 mkdir -p "$bad_json/.claude"
 printf '{' > "$bad_json/.claude/settings.json"
 cp "$bad_json/.claude/settings.json" "$WORK/bad-settings.before"
-run_cli "$bad_json" init --yes
+run_cli "$bad_json" init --yes --agent claude
 check_rc "invalid settings fail the init" 1 "$rc"
 contains "invalid settings are named" "invalid .claude/settings.json" "$out"
 if cmp -s "$bad_json/.claude/settings.json" "$WORK/bad-settings.before"; then ok "invalid settings are not clobbered"; else bad "invalid settings were rewritten"; fi
@@ -988,7 +1006,7 @@ for fallback in strict-git-repo npx; do
   printf '#!/bin/sh\necho "unexpected fallback: %s" >&2\nexit 99\n' "$fallback" > "$self_host_tools/$fallback"
   chmod +x "$self_host_tools/$fallback"
 done
-run_cli "$self_host_dir" init --yes
+run_cli "$self_host_dir" init --yes --agent claude
 check_rc "self-host init exits 0" 0 "$rc"
 printf 'seed\n' > "$self_host_dir/README"
 git -C "$self_host_dir" add README
@@ -1206,7 +1224,7 @@ fi
 # ---------------------------------------------------------------- agent guard
 agent_dir="$WORK/agent-guard"
 new_git_repo "$agent_dir"
-run_cli "$agent_dir" init --yes
+run_cli "$agent_dir" init --yes --agent claude
 printf 'agent\n' > "$agent_dir/README"
 git -C "$agent_dir" add README
 run_in "$agent_dir" git commit -m "feat: bootstrap"
