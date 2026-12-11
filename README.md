@@ -75,7 +75,7 @@ Commit these files on a branch and merge them back. Pass `--force` to replace an
 
 | Command | What it does | Common flags |
 | --- | --- | --- |
-| `doctor [dir]` | Read-only check of Git history, local/agent hooks, and remote protection | `--commits N`, `--branch`, `--json`, `--offline`, `--strict` |
+| `doctor [dir]` | Read-only check of Git history, local/agent hooks, and remote protection | `--commits N`, `--since <ref>`, `--branch`, `--json`, `--offline`, `--strict` |
 | `init [dir]` | Write the local workflow files and run `doctor` | `--branch`, `--agent claude\|none`, `--ci`, `--dry-run`, `--force`, `--yes` |
 | `release [bump]` | Bump version fields, update `CHANGELOG.md`, commit and tag `vX.Y.Z` (never pushes) | `patch\|minor\|major\|x.y.z`, `--dry-run`, `--no-changelog`, `--no-tag` |
 | `check` | Check commits, PR titles, version diffs, and tags before opening a PR | `--base <ref>`, `--range <a..b>`, `--pr-title`, `--tag`, `--json` |
@@ -83,6 +83,9 @@ Commit these files on a branch and merge them back. Pass `--force` to replace an
 ```bash
 # Check any repo without modifying files
 npx strict-git-repo doctor --offline
+
+# Audit only commits and tags after a baseline tag
+npx strict-git-repo doctor --since v0.4.0
 
 # Preview the next version bump and CHANGELOG.md entry
 npx strict-git-repo release minor --dry-run
