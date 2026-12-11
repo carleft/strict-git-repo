@@ -1,84 +1,142 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+const AGENTS_BEGIN = "<!-- strict-git-repo:begin -->";
+const AGENTS_END = "<!-- strict-git-repo:end -->";
+const HOOK_NAMES = new Set(["pre-commit", "commit-msg", "pre-push", "agent-guard"]);
+const GUARD_COMMAND = '"$CLAUDE_PROJECT_DIR/.githooks/strict-git-repo-agent-guard"';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
+export function renderAgentsBlock({ branch = "main" } = {}) {
+  const name = String(branch);
+  return `${AGENTS_BEGIN}
+## Git workflow
 
-export const GUARD_TEMPLATE_ID = "strict-git-repo/guard-v1";
-export const CODEOWNERS_NOTE = "# Managed by strict-git-repo. Keep these entries; doctor verifies them.";
+- Never commit directly on \`${name}\`; create a short-lived branch (\`git switch -c feat/<short-name>\`).
+- Use Conventional Commits: \`<type>(<scope>): <summary>\`.
+- Do not edit version fields by hand (\`VERSION\`, \`package.json\`, \`package-lock.json\`, \`pyproject.toml\`, \`Cargo.toml\`) or create/move \`v*\` tags.
+- Do not bypass hooks (\`--no-verify\`, \`HUSKY=0\`, \`core.hooksPath\`).
+- Run \`npx strict-git-repo doctor\` to audit repo hygiene; releases are a maintainer action via \`npx strict-git-repo release patch|minor|major\`.
+${AGENTS_END}
+`;
+}
 
-export function renderGuardWorkflow() {
-  const checks = readFileSync(path.join(here, "guard-checks.mjs"), "utf8").trimEnd();
-  const indented = checks
-    .split("\n")
-    .map((line) => (line.length > 0 ? `          ${line}` : ""))
-    .join("\n");
+export function renderHookShim(hookName) {
+  if (!HOOK_NAMES.has(hookName)) {
+    throw new Error(`unknown hook "${hookName}"; expected pre-commit, commit-msg, pre-push, or agent-guard`);
+  }
+  return `#!/usr/bin/env sh
+# Managed by strict-git-repo
+set -eu
+REPO_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+if [ -n "\${STRICT_GIT_REPO_BIN:-}" ] && [ -f "$STRICT_GIT_REPO_BIN" ]; then
+  exec node "$STRICT_GIT_REPO_BIN" hook ${hookName} "$@"
+elif [ -f "$REPO_ROOT/skills/strict-git-repo/bin/strict-git-repo.mjs" ]; then
+  exec node "$REPO_ROOT/skills/strict-git-repo/bin/strict-git-repo.mjs" hook ${hookName} "$@"
+elif [ -x "$REPO_ROOT/node_modules/.bin/strict-git-repo" ]; then
+  exec "$REPO_ROOT/node_modules/.bin/strict-git-repo" hook ${hookName} "$@"
+elif command -v strict-git-repo >/dev/null 2>&1; then
+  exec strict-git-repo hook ${hookName} "$@"
+elif command -v npx >/dev/null 2>&1; then
+  exec npx --yes strict-git-repo hook ${hookName} "$@"
+else
+  echo "strict-git-repo: CLI not found; install strict-git-repo or set STRICT_GIT_REPO_BIN" >&2
+  exit 1
+fi
+`;
+}
 
-  return `# strict-git-repo:template ${GUARD_TEMPLATE_ID}
-# strict-git-repo:rule conventional-commits
-# strict-git-repo:rule version-release-only
-# strict-git-repo:rule tag-release-ancestor
-# strict-git-repo:rule guard-integrity
-name: guard
+function isGuardCommand(command) {
+  return String(command ?? "").includes("strict-git-repo-agent-guard");
+}
+
+function assertObject(value, message) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(message);
+  }
+}
+
+export function renderClaudeSettings(existingContent = null) {
+  let settings = {};
+  if (existingContent != null && existingContent !== "") {
+    try {
+      settings = JSON.parse(existingContent);
+    } catch (error) {
+      throw new Error(`invalid .claude/settings.json: ${error.message}`);
+    }
+    assertObject(settings, "invalid .claude/settings.json: expected a JSON object");
+  }
+
+  if (!Object.prototype.hasOwnProperty.call(settings, "hooks")) {
+    settings.hooks = {};
+  }
+  assertObject(settings.hooks, "invalid .claude/settings.json: hooks must be an object");
+  if (!Object.prototype.hasOwnProperty.call(settings.hooks, "PreToolUse")) {
+    settings.hooks.PreToolUse = [];
+  }
+  if (!Array.isArray(settings.hooks.PreToolUse)) {
+    throw new Error("invalid .claude/settings.json: hooks.PreToolUse must be an array");
+  }
+
+  const canonicalHook = {
+    type: "command",
+    command: GUARD_COMMAND,
+    timeout: 10,
+  };
+  const entries = [];
+  let seen = false;
+  for (const entry of settings.hooks.PreToolUse) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) || !Array.isArray(entry.hooks)) {
+      entries.push(entry);
+      continue;
+    }
+    const hooks = [];
+    for (const hook of entry.hooks) {
+      if (hook && typeof hook === "object" && isGuardCommand(hook.command)) {
+        if (seen) continue;
+        seen = true;
+        hooks.push({ ...hook, ...canonicalHook });
+        continue;
+      }
+      hooks.push(hook);
+    }
+    if (hooks.length === 0) continue;
+    const next = { ...entry, hooks };
+    const matcher = typeof next.matcher === "string" ? next.matcher : "";
+    if (hooks.some((hook) => hook && isGuardCommand(hook.command)) && !/\bBash\b/.test(matcher)) {
+      next.matcher = "Bash";
+    }
+    entries.push(next);
+  }
+  if (!seen) {
+    entries.push({ matcher: "Bash", hooks: [canonicalHook] });
+  }
+  settings.hooks.PreToolUse = entries;
+  return `${JSON.stringify(settings, null, 2)}\n`;
+}
+
+export function renderCiWorkflow({ branch = "main" } = {}) {
+  const quoted = JSON.stringify(String(branch));
+  return `# Managed by strict-git-repo
+name: git-guard
 
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened]
-  push:
-    branches: ["**"]
-    tags: ["v*"]
+    branches:
+      - ${quoted}
 
 permissions:
   contents: read
 
 jobs:
-  guard:
+  git-guard:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Check guard policy
+
+      - name: Check git policy
         env:
-          EVENT: \${{ github.event_name }}
-          REF_TYPE: \${{ github.ref_type }}
-          BASE_SHA: \${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: \${{ github.sha }}
-          BEFORE_SHA: \${{ github.event.before }}
+          BASE_REF: \${{ github.base_ref }}
           PR_TITLE: \${{ github.event.pull_request.title }}
-          TAG: \${{ github.ref_name }}
-          MAIN_BRANCH: \${{ github.event.repository.default_branch }}
-          STRICT_GIT_REPO_GUARD_RUN: "1"
-        run: |
-          node --input-type=module <<'STRICT_GIT_REPO_GUARD'
-${indented}
-          STRICT_GIT_REPO_GUARD
-`;
-}
-
-export function renderCodeowners(owner) {
-  return `${CODEOWNERS_NOTE}
-# strict-git-repo:begin
-/.github/workflows/guard.yml ${owner}
-/.github/CODEOWNERS ${owner}
-/AGENTS.md ${owner}
-# strict-git-repo:end
-`;
-}
-
-export function renderAgentsBlock() {
-  return `<!-- strict-git-repo:begin -->
-## Git guardrails
-
-This repository uses server-side Git guardrails. It does not install local hooks.
-
-- Use Conventional Commits: \`<type>(<scope>): <summary>\`.
-- Do not edit version fields by hand (\`VERSION\`, \`package.json\`, \`package-lock.json\`, \`pyproject.toml\`, \`Cargo.toml\`). Only \`chore(release): vX.Y.Z\` commits may change them.
-- Do not create or move tags. A tag must point at a \`chore(release): vX.Y.Z\` commit reachable from the main branch.
-- Do not weaken \`.github/workflows/guard.yml\` or \`.github/CODEOWNERS\`; both require CODEOWNERS review.
-- Before opening a pull request, run \`npx strict-git-repo check --base origin/main\`.
-- Releases are a maintainer action: \`npx strict-git-repo release patch|minor|major\`.
-- Enforcement depends on branch protection. Check it with \`npx strict-git-repo doctor\`.
-<!-- strict-git-repo:end -->
+        run: npx --yes strict-git-repo check --base "origin/$BASE_REF" --pr-title "$PR_TITLE"
 `;
 }
