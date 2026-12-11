@@ -9,15 +9,11 @@ Rules for AI coding agents in this repository.
 - Tests run in temporary repositories with `npm test`.
 
 <!-- strict-git-repo:begin -->
-## Git guardrails
+## Git workflow
 
-This repository uses server-side Git guardrails. It does not install local hooks.
-
+- Never commit directly on `main`; create a short-lived branch (`git switch -c feat/<short-name>`).
 - Use Conventional Commits: `<type>(<scope>): <summary>`.
-- Do not edit version fields by hand (`VERSION`, `package.json`, `package-lock.json`, `pyproject.toml`, `Cargo.toml`). Only `chore(release): vX.Y.Z` commits may change them.
-- Do not create or move tags. A tag must point at a `chore(release): vX.Y.Z` commit reachable from the main branch.
-- Do not weaken `.github/workflows/guard.yml` or `.github/CODEOWNERS`; both require CODEOWNERS review.
-- Before opening a pull request, run `npx strict-git-repo check --base origin/main`.
-- Releases are a maintainer action: `npx strict-git-repo release patch|minor|major`.
-- Enforcement depends on branch protection. Check it with `npx strict-git-repo doctor`.
+- Do not edit version fields by hand (`VERSION`, `package.json`, `package-lock.json`, `pyproject.toml`, `Cargo.toml`) or create/move `v*` tags.
+- Do not bypass hooks (`--no-verify`, `HUSKY=0`, `core.hooksPath`).
+- Run `npx strict-git-repo doctor` to audit repo hygiene; releases are a maintainer action via `npx strict-git-repo release patch|minor|major`.
 <!-- strict-git-repo:end -->

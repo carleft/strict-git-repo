@@ -1,44 +1,25 @@
 import {
-  existsSync,
+  chmodSync,
   lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
-  readdirSync,
-  rmdirSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import {
-  CODEOWNERS_NOTE,
   renderAgentsBlock,
-  renderCodeowners,
-  renderGuardWorkflow,
+  renderClaudeSettings,
+  renderCiWorkflow,
+  renderHookShim,
 } from "./guard-template.mjs";
-
-export const LEGACY_FILES = [
-  { path: ".githooks/commit-msg", marker: "commit-msg: subject must follow" },
-  { path: ".githooks/pre-commit", marker: "pre-commit: VERSION changed" },
-  { path: ".githooks/pre-push", marker: "pre-push: pushing tag" },
-  { path: "scripts/changelog.sh", marker: "Render a CHANGELOG body" },
-  { path: "scripts/check-commits.sh", marker: "Validate commit subjects" },
-  { path: "scripts/release.sh", marker: "sync-version.sh" },
-  { path: "scripts/setup-hooks.sh", marker: "setup-hooks: not a git repository" },
-  { path: "scripts/sync-version.mjs", marker: "const CONFIG_FILE = \".version-sync.json\"" },
-  { path: "scripts/sync-version.sh", marker: "sync-version.mjs" },
-  { path: "scripts/version.sh", marker: "version_gt()" },
-  { path: "GIT_RULES.md", marker: "Git, commit, and release rules for this repository" },
-  { path: ".version-sync.json", marker: "\"files\"" },
-  { path: ".strict-git-repo.conf", marker: "MAIN_BRANCH=" },
-];
 
 const AGENTS_BEGIN = "<!-- strict-git-repo:begin -->";
 const AGENTS_END = "<!-- strict-git-repo:end -->";
-const CODEOWNERS_BEGIN = "# strict-git-repo:begin";
-const CODEOWNERS_END = "# strict-git-repo:end";
+const HOOK_MODE = 0o755;
+const GIT_HOOKS = ["pre-commit", "commit-msg", "pre-push"];
 
 function pathExists(target) {
   try {
@@ -88,51 +69,27 @@ function inspectRepository(target) {
   return state;
 }
 
-export function detectLegacy(target) {
-  if (!pathExists(target) || !statSync(target).isDirectory()) return [];
-  const found = [];
-  for (const entry of LEGACY_FILES) {
-    const file = path.join(target, entry.path);
-    if (!pathExists(file)) continue;
-    if (!lstatSync(file).isFile() || lstatSync(file).isSymbolicLink()) {
-      found.push({ path: entry.path, generated: false });
-      continue;
-    }
-    const content = readFileSync(file, "utf8");
-    found.push({ path: entry.path, generated: content.includes(entry.marker) });
-  }
-  return found;
-}
-
 export function preflight(targetArg) {
   const target = path.resolve(process.cwd(), targetArg);
   const problems = [];
   if (pathExists(target) && !statSync(target).isDirectory()) {
-    return { target, repo: null, problems: [{ message: `target is not a directory: ${target}` }], legacy: [] };
+    return { target, repo: null, problems: [{ message: `target is not a directory: ${target}` }] };
   }
   let repo;
   try {
     repo = inspectRepository(target);
   } catch (error) {
     problems.push({ message: error.message });
-    return { target, repo: null, problems, legacy: [] };
+    return { target, repo: null, problems };
   }
   if (pathExists(path.join(target, ".git")) && !repo.isRepository) {
     problems.push({ message: ".git exists but this directory is not a valid Git repository" });
   }
-  return { target, repo, problems, legacy: detectLegacy(target) };
-}
-
-function detectOwner(target) {
-  const remote = git(target, ["remote", "get-url", "origin"], { allowFail: true });
-  if (remote.status !== 0) return null;
-  const url = remote.stdout.trim();
-  const match = url.match(/github\.com[:/]([^/]+)\//);
-  return match ? `@${match[1]}` : null;
+  return { target, repo, problems };
 }
 
 function chooseMainBranch(repo) {
-  if (!repo.isRepository) return "main";
+  if (!repo?.isRepository) return "main";
   if (!repo.hasCommits) return repo.currentBranch ?? repo.remoteDefaultBranch ?? "main";
   return [repo.remoteDefaultBranch, "main", "master", repo.currentBranch]
     .find((name) => name && repo.branches.includes(name)) ?? "main";
@@ -141,198 +98,206 @@ function chooseMainBranch(repo) {
 export function getDefaults(targetArg) {
   const { target, repo, problems } = preflight(targetArg);
   if (problems.length) throw new Error(problems.map((problem) => problem.message).join("; "));
-  return {
-    target,
-    repo,
-    branch: chooseMainBranch(repo),
-    owner: detectOwner(target) ?? "@owner",
-  };
+  return { target, repo, branch: chooseMainBranch(repo) };
 }
 
-function normalizeOwner(value) {
-  const owner = String(value ?? "").trim();
-  if (!/^@[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(owner)) {
-    throw new Error(`owner must look like @handle or @org/team; got ${owner || "(empty)"}`);
-  }
-  return owner;
-}
-
-function mergeBlock(existing, block, begin, end, dropLines = []) {
-  if (!existing) return block;
-  let source = existing;
-  if (dropLines.length > 0) {
-    source = source
-      .split("\n")
-      .filter((line) => !dropLines.includes(line))
-      .join("\n")
-      .replace(/^\n+/, "");
-  }
-  if (!source.trim()) return block;
-  const start = source.indexOf(begin);
-  const finish = start === -1 ? -1 : source.indexOf(end, start + begin.length);
+function mergeBlock(existing, block, begin, end) {
+  const start = existing.indexOf(begin);
+  const finish = start === -1 ? -1 : existing.indexOf(end, start + begin.length);
   if (start !== -1 && finish !== -1) {
-    const before = source.slice(0, start);
-    const after = source.slice(finish + end.length);
-    return `${before && !before.endsWith("\n") ? `${before}\n` : before}${block}${after}`;
+    const before = existing.slice(0, start);
+    let after = existing.slice(finish + end.length);
+    const prefix = before && !before.endsWith("\n") ? `${before}\n` : before;
+    if (block.endsWith("\n") && after.startsWith("\n")) after = after.slice(1);
+    return `${prefix}${block}${after}`;
   }
   if (start !== -1) {
     throw new Error(`${begin} has no matching ${end}; fix the managed block and retry`);
   }
-  return `${source.replace(/\s+$/, "")}\n\n${block}`;
+  if (!existing.trim()) return block;
+  return `${existing.replace(/\s+$/, "")}\n\n${block}`;
 }
 
-function readIfExists(file) {
-  return existsSync(file) ? readFileSync(file, "utf8") : null;
-}
-
-function filePlan(target, relative, content, { force = false } = {}) {
-  const destination = path.join(target, relative);
-  const existing = readIfExists(destination);
-  if (existing === null) return { path: relative, status: "new", content };
-  if (existing === content) return { path: relative, status: "unchanged", content };
-  if (force) return { path: relative, status: "update", content };
-  return { path: relative, status: "conflict", content };
-}
-
-function mergeFilePlan(target, relative, block, begin, end, options = {}) {
-  const destination = path.join(target, relative);
-  const existing = readIfExists(destination);
-  if (existing === null) return { path: relative, status: "new", content: block };
-  const next = mergeBlock(existing, block, begin, end, options.dropLines);
-  return { path: relative, status: next === existing ? "unchanged" : "update", content: next };
-}
-
-export function planInit(dirArg, options = {}) {
-  const target = path.resolve(process.cwd(), dirArg);
-  if (pathExists(target) && !statSync(target).isDirectory()) {
-    throw new Error(`target is not a directory: ${target}`);
-  }
-  const pre = preflight(dirArg);
-  if (pre.problems.length) {
-    const error = new Error(pre.problems.map((problem) => problem.message).join("; "));
-    error.problems = pre.problems;
+function inspectExisting(file) {
+  try {
+    const stat = lstatSync(file);
+    if (stat.isSymbolicLink() || !stat.isFile()) return { kind: "special" };
+    return { kind: "file", content: readFileSync(file, "utf8") };
+  } catch (error) {
+    if (error.code === "ENOENT") return { kind: "missing" };
     throw error;
   }
-  if (pre.legacy.length > 0 && !options.allowLegacy) {
-    const error = new Error(
-      `legacy strict-git-repo files are present (${pre.legacy.map((entry) => entry.path).join(", ")}); `
-      + "run strict-git-repo migrate --dry-run first",
-    );
-    error.code = "legacy";
-    error.legacy = pre.legacy;
-    throw error;
+}
+
+function isManagedHook(content) {
+  return content.includes("# Managed by strict-git-repo");
+}
+
+function isManagedWorkflow(content) {
+  return content.includes("# Managed by strict-git-repo") && content.includes("name: git-guard");
+}
+
+function planTextFile(target, relative, content, { force = false, mode, managed } = {}) {
+  const existing = inspectExisting(path.join(target, relative));
+  const action = { path: relative, content };
+  if (mode) action.mode = mode;
+  if (existing.kind === "missing") return { ...action, status: "new" };
+  if (existing.kind === "special") {
+    if (force) throw new Error(`${relative} is not a regular file; remove it and retry`);
+    return { ...action, status: "conflict" };
   }
-  const branch = options.branch ?? chooseMainBranch(pre.repo);
-  const checkCwd = pathExists(target) ? target : process.cwd();
-  if (typeof branch !== "string" || branch.length === 0
-    || git(checkCwd, ["check-ref-format", "--branch", branch], { allowFail: true }).status !== 0) {
+  if (existing.content === content) return { ...action, status: "unchanged" };
+  if ((managed && managed(existing.content)) || force) return { ...action, status: "update" };
+  return { ...action, status: "conflict" };
+}
+
+function planAgents(target, branch, force) {
+  const relative = "AGENTS.md";
+  const block = renderAgentsBlock({ branch });
+  const existing = inspectExisting(path.join(target, relative));
+  if (existing.kind === "special") {
+    if (force) throw new Error(`${relative} is not a regular file; remove it and retry`);
+    return { path: relative, status: "conflict", content: block };
+  }
+  if (existing.kind === "missing") return { path: relative, status: "new", content: block };
+  const content = mergeBlock(existing.content, block, AGENTS_BEGIN, AGENTS_END);
+  return { path: relative, status: content === existing.content ? "unchanged" : "update", content };
+}
+
+function planSettings(target) {
+  const relative = ".claude/settings.json";
+  const existing = inspectExisting(path.join(target, relative));
+  if (existing.kind === "special") {
+    throw new Error(`${relative} is not a regular file; remove it and retry`);
+  }
+  let content;
+  try {
+    content = renderClaudeSettings(existing.kind === "file" ? existing.content : null);
+  } catch (error) {
+    throw new Error(error.message);
+  }
+  if (existing.kind === "missing") return { path: relative, status: "new", content };
+  return { path: relative, status: existing.content === content ? "unchanged" : "update", content };
+}
+
+function planHooksPath(target, repo) {
+  const action = { type: "config", key: "core.hooksPath", value: ".githooks", path: "core.hooksPath" };
+  if (!repo?.isRepository) return { ...action, status: "skipped" };
+  const current = git(target, ["config", "--local", "--get", "core.hooksPath"], { allowFail: true });
+  const value = current.status === 0 ? current.stdout.trim() : "";
+  return { ...action, status: value === ".githooks" ? "unchanged" : "update" };
+}
+
+function validateBranch(target, branch) {
+  if (typeof branch !== "string" || branch.length === 0 || branch.startsWith("-")) {
+    throw new Error(`invalid main branch name: ${branch || "(empty)"}`);
+  }
+  const cwd = pathExists(target) && statSync(target).isDirectory() ? target : process.cwd();
+  if (git(cwd, ["check-ref-format", "--branch", branch], { allowFail: true }).status !== 0) {
     throw new Error(`invalid main branch name: ${branch}`);
   }
-  const owner = normalizeOwner(options.owner ?? detectOwner(target) ?? "@owner");
-  const files = [
-    filePlan(target, ".github/workflows/guard.yml", renderGuardWorkflow(), { force: options.force === true }),
-    mergeFilePlan(
-      target,
-      ".github/CODEOWNERS",
-      renderCodeowners(owner),
-      CODEOWNERS_BEGIN,
-      CODEOWNERS_END,
-      { dropLines: [CODEOWNERS_NOTE] },
-    ),
-    mergeFilePlan(target, "AGENTS.md", renderAgentsBlock(), AGENTS_BEGIN, AGENTS_END),
+}
+
+export function planInit({
+  target,
+  branch,
+  agent = "claude",
+  ci = false,
+  force = false,
+} = {}) {
+  if (!target) throw new Error("init target is required");
+  if (agent !== "claude" && agent !== "none") {
+    throw new Error(`unknown agent "${agent}"; expected claude or none`);
+  }
+  const pre = preflight(target);
+  if (pre.problems.length) {
+    throw new Error(pre.problems.map((problem) => problem.message).join("; "));
+  }
+  const resolvedBranch = branch ?? chooseMainBranch(pre.repo);
+  validateBranch(pre.target, resolvedBranch);
+  const replace = force === true;
+  const actions = [
+    planAgents(pre.target, resolvedBranch, replace),
+    ...GIT_HOOKS.map((name) => planTextFile(
+      pre.target,
+      `.githooks/${name}`,
+      renderHookShim(name),
+      { force: replace, mode: HOOK_MODE, managed: isManagedHook },
+    )),
   ];
+  if (agent !== "none") {
+    actions.push(planTextFile(
+      pre.target,
+      ".githooks/strict-git-repo-agent-guard",
+      renderHookShim("agent-guard"),
+      { force: replace, mode: HOOK_MODE, managed: isManagedHook },
+    ));
+    actions.push(planSettings(pre.target));
+  }
+  if (ci === true) {
+    actions.push(planTextFile(
+      pre.target,
+      ".github/workflows/git-guard.yml",
+      renderCiWorkflow({ branch: resolvedBranch }),
+      { force: replace, managed: isManagedWorkflow },
+    ));
+  }
+  actions.push(planHooksPath(pre.target, pre.repo));
   return {
-    target,
-    branch,
-    owner,
-    files,
-    conflicts: files.filter((file) => file.status === "conflict").map((file) => file.path),
-    legacy: pre.legacy,
+    target: pre.target,
+    branch: resolvedBranch,
+    agent,
+    ci: ci === true,
+    actions,
+    conflicts: actions.filter((action) => action.status === "conflict").map((action) => action.path),
     repo: pre.repo,
   };
 }
 
-function writePlan(plan) {
-  mkdirSync(plan.target, { recursive: true });
-  if (!plan.repo.isRepository) {
-    const init = spawnSync("git", ["init", "-b", plan.branch], { cwd: plan.target, encoding: "utf8" });
-    if (init.status !== 0) throw new Error(`git init failed: ${(init.stderr || init.stdout || "").trim()}`);
-  }
-  for (const file of plan.files) {
-    if (file.status === "unchanged") continue;
-    const destination = path.join(plan.target, file.path);
-    mkdirSync(path.dirname(destination), { recursive: true });
-    writeFileSync(destination, file.content);
-  }
-}
-
-export function init(dirArg, options = {}) {
-  const plan = planInit(dirArg, options);
-  if (plan.conflicts.length > 0) {
-    const error = new Error(
-      `existing managed files differ: ${plan.conflicts.join(", ")}; pass --force to replace guard.yml`,
-    );
-    error.code = "conflicts";
-    error.conflicts = plan.conflicts;
-    throw error;
-  }
-  writePlan(plan);
-  return plan;
-}
-
-export function planMigrate(dirArg, options = {}) {
-  const target = path.resolve(process.cwd(), dirArg);
-  const guardPath = path.join(target, ".github/workflows/guard.yml");
-  const guardContent = existsSync(guardPath) ? readFileSync(guardPath, "utf8") : "";
-  const legacyGuard = guardContent.includes("name: guard")
-    && (guardContent.includes(".strict-git-repo.conf") || guardContent.includes("scripts/version.sh"));
-  const plan = planInit(dirArg, {
-    ...options,
-    allowLegacy: true,
-    force: options.force === true || legacyGuard,
-  });
-  const removals = plan.legacy;
-  if (removals.some((entry) => !entry.generated) && !options.force) {
-    const error = new Error(
-      `some legacy files no longer look generated: ${removals.filter((entry) => !entry.generated).map((entry) => entry.path).join(", ")}; `
-      + "review them, then pass --force to remove",
-    );
-    error.code = "legacy-conflict";
-    error.conflicts = removals.filter((entry) => !entry.generated).map((entry) => entry.path);
-    throw error;
-  }
-  return { ...plan, removals };
-}
-
-function removeEmptyParents(target, file) {
-  let directory = path.dirname(path.join(target, file));
-  while (directory.startsWith(`${target}${path.sep}`)) {
-    try {
-      if (readdirSync(directory).length > 0) return;
-      rmdirSync(directory);
-    } catch {
-      return;
+function applyAction(plan, action) {
+  if (action.type === "config" || action.status === "unchanged" || action.status === "conflict") {
+    if (action.mode && action.status === "unchanged") {
+      chmodSync(path.join(plan.target, action.path), action.mode);
     }
-    directory = path.dirname(directory);
+    return;
   }
+  const destination = path.join(plan.target, action.path);
+  mkdirSync(path.dirname(destination), { recursive: true });
+  writeFileSync(destination, action.content);
+  if (action.mode) chmodSync(destination, action.mode);
 }
 
-export function migrate(dirArg, options = {}) {
-  const plan = planMigrate(dirArg, options);
+export function init(options = {}) {
+  const plan = planInit(options);
   if (plan.conflicts.length > 0) {
     const error = new Error(
-      `existing managed files differ: ${plan.conflicts.join(", ")}; pass --force to replace guard.yml`,
+      `existing files differ: ${plan.conflicts.join(", ")}; pass --force to replace them`,
     );
     error.code = "conflicts";
     error.conflicts = plan.conflicts;
     throw error;
   }
-  if (options.dryRun) return plan;
-  writePlan(plan);
-  for (const entry of plan.removals) {
-    const file = path.join(plan.target, entry.path);
-    if (pathExists(file)) rmSync(file, { force: true });
-    removeEmptyParents(plan.target, entry.path);
+  if (options.dryRun) {
+    return {
+      target: plan.target,
+      branch: plan.branch,
+      actions: plan.actions,
+      hooksPathConfigured: false,
+      conflicts: plan.conflicts,
+    };
   }
-  return plan;
+  mkdirSync(plan.target, { recursive: true });
+  for (const action of plan.actions) applyAction(plan, action);
+  let hooksPathConfigured = false;
+  if (plan.repo?.isRepository) {
+    git(plan.target, ["config", "core.hooksPath", ".githooks"]);
+    hooksPathConfigured = true;
+  }
+  return {
+    target: plan.target,
+    branch: plan.branch,
+    actions: plan.actions,
+    hooksPathConfigured,
+    conflicts: plan.conflicts,
+  };
 }

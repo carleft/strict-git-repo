@@ -1,117 +1,125 @@
-<h1 align="center">strict-git-repo</h1>
+<div align="center">
 
-<p align="center"><strong>给 coding agent 用的服务端 Git 护栏和体检工具。</strong></p>
+# strict-git-repo
 
-<p align="center">
-  <a href="https://www.npmjs.com/package/strict-git-repo"><img alt="npm version" src="https://img.shields.io/npm/v/strict-git-repo?color=0891b2&label=npm"></a>
-  <a href="https://github.com/carleft/strict-git-repo/actions/workflows/guard.yml"><img alt="guard" src="https://github.com/carleft/strict-git-repo/actions/workflows/guard.yml/badge.svg"></a>
-  <a href="https://github.com/carleft/strict-git-repo/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/github/license/carleft/strict-git-repo"></a>
-</p>
+**管住 AI 乱提交、乱改版本号的轻量 Git 工具，零依赖，先检测再接入。**
 
-<p align="center">
-  <a href="README.md">English</a>
-</p>
+[![npm](https://img.shields.io/npm/v/strict-git-repo?style=flat-square&color=0891b2&label=npm)](https://www.npmjs.com/package/strict-git-repo)
+[![Node >=18](https://img.shields.io/badge/node-%3E%3D18-339933?style=flat-square)](package.json)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-0891b2?style=flat-square)](package.json)
+[![Agent Skills](https://img.shields.io/badge/Agent_Skills-compatible-8A2BE2?style=flat-square)](skills/strict-git-repo/SKILL.md)
+[![License: MIT](https://img.shields.io/github/license/carleft/strict-git-repo?style=flat-square)](LICENSE)
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/guard-flow.svg" alt="init 写入 guard.yml、CODEOWNERS 和 AGENTS.md 区块；GitHub 运行 guard；分支保护阻止合并" width="960">
-</p>
+```bash
+npx strict-git-repo doctor
+```
 
-`strict-git-repo` 往仓库里写三个文件，在 GitHub Actions 里运行检查，并告诉你
-这些检查到底有没有被强制。它不安装本地 hook。
+[快速检测](#check) · [为什么不用 husky？](#comparison) · [快速接入](#setup) · [命令速查](#commands) · [Agent Skill](#agent-skill) · [English](README.md)
 
-## 它拦什么
+</div>
 
-| agent 行为 | 在哪拦截 | 对抗测试 |
+<a id="check"></a>
+## 快速检测
+
+在任意仓库里直接跑一行 `npx strict-git-repo doctor`，几秒钟扫出最近的提交习惯、本地 hook 配置、Agent 拦截状态，以及 GitHub 分支保护情况。
+
+![strict-git-repo 快速检测报告示例](docs/assets/doctor-demo.svg)
+
+> [!TIP]
+> `doctor` 是纯只读的，不改任何文件，也不动 Git 配置，不需要 GitHub 账号或 `gh`。离线仓库、GitHub 免费私有库都能跑，每条问题都会直接标出对应的 commit、文件或缺失的检查。
+
+<a id="comparison"></a>
+## 为什么不用 husky + commitlint + rulesets？
+
+用 AI 写代码时踩的坑跟自己写不太一样：对话长了会忘掉 `AGENTS.md`，写功能时会顺手改掉 `package.json` 版本号，遇到 hook 报错就直接加 `--no-verify` 绕过去。
+
+| AI 常见翻车场景 | 传统配置 | `strict-git-repo` |
 | --- | --- | --- |
-| 在 `chore(release): vX.Y.Z` 之外改 `VERSION`、`package.json`、`package-lock.json`、`pyproject.toml` 或 `Cargo.toml` 里的版本字段 | `guard.yml` 和 `strict-git-repo check` | `check rejects a hand-edited version`、`check rejects a non-release VERSION change` |
-| 打的 tag 没指向 main 上可达的 release commit | `guard.yml` 和 `strict-git-repo check --tag` | `check rejects a tag on a non-release commit`、`check rejects a tag that does not match version fields` |
-| 放宽 `guard.yml`、`CODEOWNERS` 或删掉 `AGENTS.md` 受管区块 | `strict-git-repo check`、`doctor` 和 CODEOWNERS 审批 | `check rejects guard.yml drift`、`check rejects CODEOWNERS drift`、`check rejects AGENTS.md block drift` |
-| PR 标题或 commit message 不符合 Conventional Commits | `guard.yml` 和 `strict-git-repo check` | `check rejects a non-Conventional commit`、`check rejects a non-Conventional PR title` |
-| 没有 review 就合并以上改动 | GitHub 分支保护要求 `guard` 检查和 CODEOWNERS 审批 | `doctor reports NOT-ENFORCED without branch protection` |
+| 直接在 `main` 上提交代码 | `AGENTS.md` 写了也容易忘 | 本地 `pre-commit` + `PreToolUse` 直接拦下，并提示 `git switch -c ...` |
+| 写功能时顺手改了 `package.json` 版本号 | `commitlint` 和 Rulesets 管不到字段级 diff | 只锁 `version` 字段必须走 `release`，改依赖正常放行 |
+| 加 `--no-verify` 或 `HUSKY=0` 跳过 hook | 本地 Git hook 直接失效 | Claude Code `PreToolUse` 在命令执行前就拦住 |
+| GitHub 免费版个人私有库 | 开不了服务端 Rulesets | 本地和 Agent 侧直接生效，`doctor` 会如实标注远端状态 |
 
-每条 guard 规则都有变异验证：测试会关掉对应检查，断言用例从红变绿。如果这条
-检查不是必要的，`npm test` 会失败。
-
-## 快速开始
+<a id="setup"></a>
+## 快速接入
 
 ```bash
 npx strict-git-repo init
 ```
 
-`init` 会探测主分支和 GitHub owner，只写三个文件，然后自动运行 `doctor`：
+![个人 AI Git 工作流：三层检查与自动发版](docs/assets/workflow-guardrails.svg)
 
-```text
-.github/workflows/guard.yml
-.github/CODEOWNERS
-AGENTS.md                  # 只加一段带标记的区块，原有内容保留
-```
+运行 `init` 会配好四条 GitHub Flow 规则。命令被拦下时会顺带打印 `Next step:` 提示，AI 照着改完重试就行：
 
-它不会创建 `VERSION`、`CHANGELOG.md`、`scripts/`、`.githooks/` 或
-`GIT_RULES.md`，也不会覆盖已有的 `guard.yml`，除非传 `--force`。
+1. 不在 `main` 上直接提交，先切分支；本地 hook 会拦住 `main` 直提交和强推。
+2. 用短分支开发（`feat/*`、`fix/*`、`docs/*`、`chore/*`、`refactor/*`），写完合回主干。
+3. 提交信息和 PR 标题遵循 Conventional Commits（`<type>(<scope>): <summary>`）。
+4. `VERSION`、`package.json`、`package-lock.json`、`pyproject.toml`、`Cargo.toml` 里的版本号和 `v*` 标签只通过 `release` 更新，同时拦住 `--no-verify`、`HUSKY=0`、改写 `core.hooksPath` 等绕过方式。
+
+<details>
+<summary><strong>查看 <code>init</code> 写入的文件（可重复执行，支持 <code>--dry-run</code> 预览）</strong></summary>
+
+| 路径 | 作用 |
+| --- | --- |
+| `AGENTS.md` | 写入一段 Git 规范区块，你原来写的内容原样保留。 |
+| `.githooks/pre-commit`、`commit-msg`、`pre-push` | 轻量转发脚本调用 CLI，并设置 `git config core.hooksPath .githooks`。 |
+| `.githooks/strict-git-repo-agent-guard`、`.claude/settings.json` | 合并写入 `PreToolUse` Bash 拦截，挡住绕过 hook 和直推 `main`；传 `--agent none` 可跳过。 |
+| `.github/workflows/git-guard.yml` | 可选的 PR 检查 workflow，只有传 `--ci` 时才生成。 |
+
+把这些文件提交到短分支再合回主干即可。如果仓库里已有同名自定义脚本，传 `--force` 可覆盖。
+
+</details>
+
+<a id="commands"></a>
+## 命令速查
+
+| 命令 | 作用 | 常用参数 |
+| --- | --- | --- |
+| `doctor [dir]` | 只读检查 Git 历史、本地/Agent 拦截与远端保护 | `--commits N`、`--branch`、`--json`、`--offline`、`--strict` |
+| `init [dir]` | 安装本地工作流配置并跑一次 `doctor` | `--branch`、`--agent claude\|none`、`--ci`、`--dry-run`、`--force`、`--yes` |
+| `release [bump]` | 同步更新版本号、写入 `CHANGELOG.md`、提交并打 `vX.Y.Z` 标签（不自动推送） | `patch\|minor\|major\|x.y.z`、`--dry-run`、`--no-changelog`、`--no-tag` |
+| `check` | 开 PR 前检查提交记录、PR 标题、版本改动和标签 | `--base <ref>`、`--range <a..b>`、`--pr-title`、`--tag`、`--json` |
 
 ```bash
-npx strict-git-repo init --owner @acme/maintainers
-```
+# 只检测，不改动任何文件
+npx strict-git-repo doctor --offline
 
-如果装了 `gh` 且有管理员权限，`init` 会在修改分支保护前询问。非交互模式下
-不会写 GitHub，除非显式传 `--protect`。
+# 预览下一次版本号和自动生成的 CHANGELOG.md
+npx strict-git-repo release minor --dry-run
 
-## Doctor
+# 在本地生成发版提交和 annotated tag，检查完自己推
+npx strict-git-repo release minor
 
-`doctor` 只读。它分别报告分支保护、CODEOWNERS 覆盖和线上 guard 状态：
-`ENFORCED`、`NOT-ENFORCED` 或 `UNKNOWN`。只要有 `NOT-ENFORCED`，退出码非零。
-
-```text
-$ npx strict-git-repo doctor
-strict-git-repo doctor
-repo              carleft/strict-git-repo (main)
-branch protection NOT-ENFORCED  branch protection is off
-CODEOWNERS        ENFORCED      guard.yml, CODEOWNERS, AGENTS.md
-guard workflow    NOT-ENFORCED  remote guard.yml differs from this checkout
-```
-
-## Check、release、migrate
-
-```bash
+# 开 PR 前本地检查当前分支
 npx strict-git-repo check --base origin/main
-npx strict-git-repo check --pr-title "feat: add billing"
-npx strict-git-repo check --tag v1.2.3
-
-npx strict-git-repo release patch        # 只在本地提交并打 annotated tag，不推送
-npx strict-git-repo migrate --dry-run    # 删除旧脚手架，写入三个文件
 ```
 
-`release` 只更新它认识的版本字段：`VERSION`（包括存在的
-`skills/*/VERSION`）、`package.json`、`package-lock.json`、`pyproject.toml`
-的 `[project]`、以及 `Cargo.toml` 的 `[package]`。工作区不干净、处于
-detached HEAD 或版本没有变大时会拒绝执行；推送由你自己完成。
+<details>
+<summary><strong><code>release</code> 如何生成 <code>CHANGELOG.md</code></strong></summary>
 
-## 手动配置分支保护
+`release` 会读取上一个 `v*` 标签之后的 Conventional Commits，按 **Breaking Changes**、**Features**、**Fixes**、**Other** 分组（空分组自动省略），在 `CHANGELOG.md` 顶部写入 `## vX.Y.Z (YYYY-MM-DD)`；传 `--no-changelog` 可跳过。工作区有未提交改动、处于 detached HEAD、版本标题重复或版本号没有递增时都会拒绝执行。
 
-没有 `gh` 或没有权限时，`init` 会打印下面的清单，并明确标记 **NOT ENFORCED**：
+</details>
 
-1. Settings → Branches → 为主分支添加分支保护规则。
-2. 要求合并前必须走 pull request。
-3. 要求 1 个审批，并开启 **Require review from Code Owners**。
-4. 要求名为 `guard` 的状态检查，并要求分支保持最新。
-5. 禁止强推和删除分支。
-6. 规则覆盖管理员。
+<a id="agent-skill"></a>
+## Agent Skill
 
-## 已知限制
+Claude Code、Codex、Cursor 等支持 Agent Skills 的工具可以直接一行安装：
 
-- 没开分支保护时，guard 只是提示，不会阻止合并；`doctor` 会如实报
-  `NOT-ENFORCED`。
-- CODEOWNERS 审批需要第二个 reviewer；单人维护者无法自己批准自己的 PR。
-- 没有本地 hook。`--no-verify` 没有东西可绕，但 push 之前也不会在本地拒绝。
-- 版本适配器只有 `json`、`toml`、`plain`。YAML、XML、INI、Gradle、标记行和
-  README 安装示例不会更新。
-- TOML 只支持 `pyproject.toml` 的 `[project]` 和 `Cargo.toml` 的 `[package]`；
-  其他 TOML 布局不会被跟踪。
-- guard 跑在 GitHub Actions 上。其他 Git 托管需要等价的 CI 作业和自己的分支保护。
-- `guard.yml` 固定在写入它的 CLI 版本上；升级后运行
-  `npx strict-git-repo init --force` 刷新。
-- 依赖 Node 18+ 和 Git。`gh` 是可选的，只用于初始化和 doctor。
+```bash
+npx skills add carleft/strict-git-repo
+```
+
+Skill 文件在 [`skills/strict-git-repo/SKILL.md`](skills/strict-git-repo/SKILL.md)。装好后，Agent 会先跑 `doctor`、自觉切短分支、按 Conventional Commits 提交、不手改版本号和标签，把发版留给你操作。
+
+<a id="scope"></a>
+> [!NOTE]
+> ## 适用范围与局限
+> - 本机有 shell 权限的人随时可以改 Git 配置关掉 hook。这套工具用来防个人开发时 AI 跑偏和走捷径，不是系统级沙箱。
+> - GitHub 免费版私有库用不了服务端 Rulesets，此时主要靠本地和 Agent 侧拦截，`doctor` 会如实说明。
+> - 版本号追踪支持 `json`、`toml`（`pyproject.toml` / `Cargo.toml`）和 `plain`（`VERSION`、`skills/*/VERSION`）。
+> - 需要 Node 18+ 和 Git（`gh` 可选，仅用于 `doctor` 检查远端状态）。`release` 不会自动推送，请检查完提交和 tag 后手动推送。
 
 ## License
 
-MIT
+[MIT](LICENSE)

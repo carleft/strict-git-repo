@@ -1,140 +1,125 @@
-<h1 align="center">strict-git-repo</h1>
+<div align="center">
 
-<p align="center"><strong>Server-side Git guardrails and a doctor for coding agents.</strong></p>
+# strict-git-repo
 
-<p align="center">
-  <a href="https://www.npmjs.com/package/strict-git-repo"><img alt="npm version" src="https://img.shields.io/npm/v/strict-git-repo?color=0891b2&label=npm"></a>
-  <a href="https://github.com/carleft/strict-git-repo/actions/workflows/guard.yml"><img alt="guard" src="https://github.com/carleft/strict-git-repo/actions/workflows/guard.yml/badge.svg"></a>
-  <a href="https://github.com/carleft/strict-git-repo/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/github/license/carleft/strict-git-repo"></a>
-</p>
+**Keep your coding agent off `main`, out of version fields, and following Conventional Commits. Zero dependencies.**
 
-<p align="center">
-  <a href="README.zh-CN.md">简体中文</a>
-</p>
+[![npm](https://img.shields.io/npm/v/strict-git-repo?style=flat-square&color=0891b2&label=npm)](https://www.npmjs.com/package/strict-git-repo)
+[![Node >=18](https://img.shields.io/badge/node-%3E%3D18-339933?style=flat-square)](package.json)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-0891b2?style=flat-square)](package.json)
+[![Agent Skills](https://img.shields.io/badge/Agent_Skills-compatible-8A2BE2?style=flat-square)](skills/strict-git-repo/SKILL.md)
+[![License: MIT](https://img.shields.io/github/license/carleft/strict-git-repo?style=flat-square)](LICENSE)
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/carleft/strict-git-repo/main/docs/assets/guard-flow.svg" alt="init writes guard.yml, CODEOWNERS, and an AGENTS.md block; GitHub runs the guard; branch protection blocks the merge" width="960">
-</p>
+```bash
+npx strict-git-repo doctor
+```
 
-`strict-git-repo` writes three files into a repository, runs the checks in GitHub
-Actions, and tells you whether the result is actually enforced. It does not
-install local hooks.
+[Quick check](#check) · [Why not husky?](#comparison) · [Quick setup](#setup) · [Commands](#commands) · [Agent Skill](#agent-skill) · [简体中文](README.zh-CN.md)
 
-## What it blocks
+</div>
 
-| Agent behavior | Where it is caught | Adversarial test |
+<a id="check"></a>
+## Quick check
+
+Run `npx strict-git-repo doctor` in any repository to inspect recent Git history, local hooks, agent command hooks, and optional GitHub branch protection.
+
+![strict-git-repo read-only doctor output](docs/assets/doctor-demo.svg)
+
+> [!TIP]
+> `doctor` is read-only. It writes no files, changes no Git config, and needs no GitHub account or `gh`. It works offline and on private GitHub Free repos, pointing straight to the commit, file, or missing hook.
+
+<a id="comparison"></a>
+## Why not husky + commitlint + rulesets?
+
+Coding agents forget `AGENTS.md` halfway through a long session, bump `package.json` versions during feature work, and add `--no-verify` the moment a hook pushes back.
+
+| What goes wrong | Typical setup | `strict-git-repo` |
 | --- | --- | --- |
-| Edits a version field in `VERSION`, `package.json`, `package-lock.json`, `pyproject.toml`, or `Cargo.toml` outside `chore(release): vX.Y.Z` | `guard.yml` and `strict-git-repo check` | `check rejects a hand-edited version`, `check rejects a non-release VERSION change` |
-| Creates a tag that does not point at a release commit reachable from main | `guard.yml` and `strict-git-repo check --tag` | `check rejects a tag on a non-release commit`, `check rejects a tag that does not match version fields` |
-| Weakens `guard.yml`, `CODEOWNERS`, or the `AGENTS.md` block | `strict-git-repo check`, `doctor`, and CODEOWNERS review | `check rejects guard.yml drift`, `check rejects CODEOWNERS drift`, `check rejects AGENTS.md block drift` |
-| Opens a PR with a non-Conventional title, or commits a non-Conventional subject | `guard.yml` and `strict-git-repo check` | `check rejects a non-Conventional commit`, `check rejects a non-Conventional PR title` |
-| Merges any of the above without review | GitHub branch protection requiring the `guard` check and CODEOWNERS | `doctor reports NOT-ENFORCED without branch protection` |
+| Direct commits on `main` | `AGENTS.md` gets ignored over long chats | Local `pre-commit` + `PreToolUse` block it and print `git switch -c ...` |
+| Version edits in feature commits | `commitlint` and Rulesets don't diff JSON/TOML fields | Allows dependency edits while locking `version` to `release` |
+| Skipping hooks via `--no-verify` / `HUSKY=0` | Local Git hooks never run | Claude Code `PreToolUse` stops the command before Git runs |
+| Private solo repo on GitHub Free | Server-side Rulesets aren't available | Works offline with local + agent checks; `doctor` reports GitHub status honestly |
 
-Each guard rule has a mutation check: the test disables that one rule in the
-checker and asserts the case flips from red to green. If the rule is not
-load-bearing, `npm test` fails.
-
-## Quick start
+<a id="setup"></a>
+## Quick setup
 
 ```bash
 npx strict-git-repo init
 ```
 
-`init` detects the main branch and GitHub owner, writes exactly three files, and
-then runs `doctor`:
+![Solo AI Git workflow: 3-layer checks and atomic release](docs/assets/workflow-guardrails.svg)
 
-```text
-.github/workflows/guard.yml
-.github/CODEOWNERS
-AGENTS.md                  # one marked block; existing content is preserved
-```
+`init` sets up four GitHub Flow rules. Whenever a command is blocked, it prints a `Next step:` line so the agent can fix it and retry:
 
-It does not create `VERSION`, `CHANGELOG.md`, `scripts/`, `.githooks/`, or
-`GIT_RULES.md`, and it does not overwrite an existing `guard.yml` unless you
-pass `--force`.
+1. No direct commits on `main`. Branch first; local hooks block direct commits and force pushes to `main`.
+2. Short-lived branches (`feat/*`, `fix/*`, `docs/*`, `chore/*`, `refactor/*`), merged back when done.
+3. Conventional Commits (`<type>(<scope>): <summary>`) for commits and PR titles.
+4. Version fields (`VERSION`, `package.json`, `package-lock.json`, `pyproject.toml`, `Cargo.toml`) and `v*` tags only change via `release`. Hook bypasses (`--no-verify`, `HUSKY=0`, `core.hooksPath`) are blocked.
 
-Set the CODEOWNERS owner explicitly when the remote owner is not the right
-reviewer:
+<details>
+<summary><strong>Files written by <code>init</code> (idempotent; preview with <code>--dry-run</code>)</strong></summary>
 
-```bash
-npx strict-git-repo init --owner @acme/maintainers
-```
-
-| Option | Effect |
+| Path | What it does |
 | --- | --- |
-| `--owner <@handle>` | Set the CODEOWNERS reviewer instead of using the remote owner. |
-| `--branch <name>` | Select and protect this branch instead of the detected main branch. |
-| `--quick`, `--yes` | Use detected defaults without prompts. |
-| `--protect` | Configure branch protection without asking; still requires `gh` admin access. |
-| `--dry-run` | Show the three files without writing. |
-| `--force` | Replace a differing `guard.yml`. |
+| `AGENTS.md` | Adds one managed Git workflow block while keeping your own content. |
+| `.githooks/pre-commit`, `commit-msg`, `pre-push` | Thin shims that call the CLI, plus `git config core.hooksPath .githooks`. |
+| `.githooks/strict-git-repo-agent-guard`, `.claude/settings.json` | Merges a `PreToolUse` Bash hook to stop hook bypasses and direct pushes to `main`. Skip with `--agent none`. |
+| `.github/workflows/git-guard.yml` | Optional PR check workflow, added only when you pass `--ci`. |
 
-If `gh` is installed and you have admin access, `init` asks before changing
-branch protection. In a non-interactive run it never writes to GitHub unless
-you pass `--protect`.
+Commit these files on a branch and merge them back. Pass `--force` to replace an existing unmanaged hook or workflow.
 
-## Doctor
+</details>
 
-`doctor` is read-only. It reports `ENFORCED`, `NOT-ENFORCED`, or `UNKNOWN` for
-branch protection, CODEOWNERS coverage, and the live guard workflow. It exits
-non-zero when anything is `NOT-ENFORCED`.
+<a id="commands"></a>
+## Commands
 
-```text
-$ npx strict-git-repo doctor
-strict-git-repo doctor
-repo              carleft/strict-git-repo (main)
-branch protection NOT-ENFORCED  branch protection is off
-CODEOWNERS        ENFORCED      guard.yml, CODEOWNERS, AGENTS.md
-guard workflow    NOT-ENFORCED  remote guard.yml differs from this checkout
-```
-
-## Check, release, migrate
+| Command | What it does | Common flags |
+| --- | --- | --- |
+| `doctor [dir]` | Read-only check of Git history, local/agent hooks, and remote protection | `--commits N`, `--branch`, `--json`, `--offline`, `--strict` |
+| `init [dir]` | Write the local workflow files and run `doctor` | `--branch`, `--agent claude\|none`, `--ci`, `--dry-run`, `--force`, `--yes` |
+| `release [bump]` | Bump version fields, update `CHANGELOG.md`, commit and tag `vX.Y.Z` (never pushes) | `patch\|minor\|major\|x.y.z`, `--dry-run`, `--no-changelog`, `--no-tag` |
+| `check` | Check commits, PR titles, version diffs, and tags before opening a PR | `--base <ref>`, `--range <a..b>`, `--pr-title`, `--tag`, `--json` |
 
 ```bash
-npx strict-git-repo check --base origin/main
-npx strict-git-repo check --pr-title "feat: add billing"
-npx strict-git-repo check --tag v1.2.3
+# Check any repo without modifying files
+npx strict-git-repo doctor --offline
 
-npx strict-git-repo release patch        # local commit + annotated tag; never pushes
-npx strict-git-repo migrate --dry-run    # remove the old scaffold, write the three files
+# Preview the next version bump and CHANGELOG.md entry
+npx strict-git-repo release minor --dry-run
+
+# Create the release commit and annotated tag locally, then push yourself
+npx strict-git-repo release minor
+
+# Check your branch before opening a PR
+npx strict-git-repo check --base origin/main
 ```
 
-`release` updates only the version fields it knows: `VERSION` (including
-`skills/*/VERSION` when present), `package.json`, `package-lock.json`,
-`[project]` in `pyproject.toml`, and `[package]` in `Cargo.toml`. It refuses a
-dirty tree or detached HEAD, requires the new version to increase, and leaves
-pushing to you.
+<details>
+<summary><strong>How <code>release</code> writes <code>CHANGELOG.md</code></strong></summary>
 
-## Manual branch protection
+`release` reads Conventional Commits since the last `v*` tag, groups them into **Breaking Changes**, **Features**, **Fixes**, and **Other** (skipping empty groups), and prepends `## vX.Y.Z (YYYY-MM-DD)` to `CHANGELOG.md`. Pass `--no-changelog` to skip it. It refuses to run on a dirty tree, a detached HEAD, a duplicate changelog heading, or a non-increasing version.
 
-When `gh` is missing or lacks permission, `init` prints this checklist and marks
-the repository **NOT ENFORCED**:
+</details>
 
-1. Settings → Branches → Add a branch protection rule for the main branch.
-2. Require a pull request before merging.
-3. Require 1 approval and enable **Require review from Code Owners**.
-4. Require the status check named `guard` and require branches to be up to date.
-5. Disallow force pushes and deletions.
-6. Include administrators.
+<a id="agent-skill"></a>
+## Agent Skill
 
-## Known limitations
+Install the skill for Claude Code, Codex, Cursor, or other compatible agents in one command:
 
-- Without branch protection, the guard is advisory. `doctor` reports
-  `NOT-ENFORCED` instead of pretending otherwise.
-- CODEOWNERS review needs a second reviewer; a solo maintainer cannot approve
-  their own PR.
-- There are no local hooks. `--no-verify` has nothing to bypass, but nothing is
-  rejected before the push either.
-- Version adapters are limited to `json`, `toml`, and `plain`. YAML, XML, INI,
-  Gradle, marker lines, and README pins are not updated.
-- TOML support targets `[project]` in `pyproject.toml` and `[package]` in
-  `Cargo.toml`; other TOML layouts are not tracked.
-- The guard runs on GitHub Actions. Other Git hosts need an equivalent CI job
-  and their own branch protection.
-- `guard.yml` is pinned to the CLI release that wrote it; after upgrading, run
-  `npx strict-git-repo init --force` to refresh it.
-- Requires Node 18+ and Git. `gh` is optional and used only for setup and doctor.
+```bash
+npx skills add carleft/strict-git-repo
+```
+
+The skill lives in [`skills/strict-git-repo/SKILL.md`](skills/strict-git-repo/SKILL.md). It tells the agent to run `doctor` first, work on short branches, follow Conventional Commits, leave version fields and tags alone, and let you handle releases.
+
+<a id="scope"></a>
+> [!NOTE]
+> ## Scope and limits
+> - Anyone with shell access can edit Git config to turn off hooks. This catches accidental drift and shortcuts in a solo workflow; it is not an OS sandbox.
+> - GitHub Free private repos have no server-side Rulesets. Local and agent hooks do the work there, and `doctor` says so directly.
+> - Version tracking covers `json`, `toml` (`pyproject.toml` / `Cargo.toml`), and `plain` (`VERSION`, `skills/*/VERSION`).
+> - Requires Node 18+ and Git (`gh` is optional for the remote section of `doctor`). `release` never pushes; inspect the commit and tag, then push when ready.
 
 ## License
 
-MIT
+[MIT](LICENSE)

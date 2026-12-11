@@ -1,54 +1,51 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
+import {
+  compareVersions,
+  isVersion,
+  readVersionFromContent,
+  ruleForPath,
+} from "./version-files.mjs";
 
-const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const CONVENTIONAL = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([A-Za-z0-9._/-]+\))?!?: .+/;
-const EXEMPT = /^(Merge |Revert |fixup!|squash!|amend!)/;
-const REQUIRED_RULES = [
-  "strict-git-repo:rule conventional-commits",
-  "strict-git-repo:rule version-release-only",
-  "strict-git-repo:rule tag-release-ancestor",
-  "strict-git-repo:rule guard-integrity",
-];
-const CODEOWNED_FILES = [".github/workflows/guard.yml", ".github/CODEOWNERS", "AGENTS.md"];
+const MERGE_SUBJECT = /^Merge\b/;
+const RELEASE_EXTRA_FILES = new Set(["CHANGELOG.md"]);
+const VERSION_RULE = "version-release-only";
 
-function isVersion(value) {
-  return typeof value === "string" && SEMVER.test(value);
-}
-
-function compareVersions(left, right) {
-  const a = left.split(".").map(BigInt);
-  const b = right.split(".").map(BigInt);
-  for (let index = 0; index < 3; index += 1) {
-    if (a[index] !== b[index]) return a[index] > b[index] ? 1 : -1;
+export function gitAt(cwd, args, { allowFail = false, maxBuffer = 20 * 1024 * 1024 } = {}) {
+  const result = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer });
+  if (result.error) throw new Error(`git ${args.join(" ")}: ${result.error.message}`);
+  if (result.status !== 0 && !allowFail) {
+    const detail = (result.stderr || result.stdout || "").trim();
+    throw new Error(`git ${args.join(" ")} failed${detail ? `: ${detail}` : ""}`);
   }
-  return 0;
+  return result;
 }
 
 function makeGit(cwd) {
-  return (args, { allowFail = false } = {}) => {
-    const result = spawnSync("git", args, { cwd, encoding: "utf8" });
-    if (result.error) throw new Error(`git ${args.join(" ")}: ${result.error.message}`);
-    if (result.status !== 0 && !allowFail) {
-      const detail = (result.stderr || result.stdout || "").trim();
-      throw new Error(`git ${args.join(" ")} failed${detail ? `: ${detail}` : ""}`);
-    }
-    return result;
-  };
+  return (args, options) => gitAt(cwd, args, options);
 }
 
-function versionRule(file) {
-  if (file === "VERSION" || /^skills\/[^/]+\/VERSION$/.test(file)) {
-    return { path: file, type: "plain" };
-  }
-  if (file === "package.json") return { path: file, type: "json", pointers: [["version"]] };
-  if (file === "package-lock.json") {
-    return { path: file, type: "json", pointers: [["version"], ["packages", "", "version"]] };
-  }
-  if (file === "pyproject.toml") return { path: file, type: "toml", section: "project" };
-  if (file === "Cargo.toml") return { path: file, type: "toml", section: "package" };
-  return null;
+export function versionRule(file) {
+  return ruleForPath(file);
+}
+
+export function readVersion(content, rule) {
+  return readVersionFromContent(content, rule);
+}
+
+export function isConventionalSubject(subject, { allowMerge = false } = {}) {
+  if (typeof subject !== "string") return false;
+  const text = subject.trim();
+  if (!text) return false;
+  if (MERGE_SUBJECT.test(text)) return allowMerge;
+  return CONVENTIONAL.test(text);
+}
+
+export function isReleaseSubject(subject) {
+  if (typeof subject !== "string") return null;
+  const match = subject.trim().match(/^chore\(release\): v(\S+)$/);
+  if (!match || !isVersion(match[1])) return null;
+  return match[1];
 }
 
 function pointerValue(data, pointer) {
@@ -60,21 +57,78 @@ function pointerValue(data, pointer) {
   return value;
 }
 
-function parseJsonVersion(content, pointers) {
-  const data = JSON.parse(content);
-  const values = [];
-  for (const pointer of pointers) {
-    const value = pointerValue(data, pointer);
-    if (value === undefined) continue;
-    if (typeof value !== "string" || !isVersion(value)) {
-      throw new Error(`${pointer.join(".")} is not MAJOR.MINOR.PATCH`);
-    }
-    values.push(value);
+function parseJson(content) {
+  try {
+    return JSON.parse(content);
+  } catch (error) {
+    throw new Error(`invalid JSON (${error.message})`);
   }
-  if (values.length === 0) throw new Error("no version field");
-  const distinct = new Set(values);
-  if (distinct.size > 1) throw new Error(`version fields disagree: ${[...distinct].join(", ")}`);
-  return values[0];
+}
+
+function jsonDifference(before, after, pointer = []) {
+  if (before === after) return null;
+  if (before === null || after === null || typeof before !== "object" || typeof after !== "object") {
+    const label = pointer.join(".") || "(root)";
+    return `${label}: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`;
+  }
+  if (Array.isArray(before) !== Array.isArray(after)) {
+    return `${pointer.join(".") || "(root)"}: type changed`;
+  }
+  const beforeKeys = Object.keys(before);
+  const afterKeys = Object.keys(after);
+  if (beforeKeys.length === afterKeys.length
+    && beforeKeys.every((key) => key in after)
+    && beforeKeys.some((key, index) => key !== afterKeys[index])) {
+    return `${pointer.join(".") || "(root)"}: key order changed`;
+  }
+  const keys = new Set([...beforeKeys, ...afterKeys]);
+  for (const key of keys) {
+    const difference = jsonDifference(before[key], after[key], [...pointer, key]);
+    if (difference) return difference;
+  }
+  return null;
+}
+
+function replacePointer(data, pointer, value) {
+  let target = data;
+  for (const key of pointer.slice(0, -1)) {
+    if (target === null || typeof target !== "object" || !(key in target)) return false;
+    target = target[key];
+  }
+  const key = pointer[pointer.length - 1];
+  if (target === null || typeof target !== "object" || !(key in target)) return false;
+  target[key] = value;
+  return true;
+}
+
+function deletePointer(data, pointer) {
+  let target = data;
+  for (const key of pointer.slice(0, -1)) {
+    if (target === null || typeof target !== "object" || !(key in target)) return false;
+    target = target[key];
+  }
+  const key = pointer[pointer.length - 1];
+  if (target === null || typeof target !== "object" || !(key in target)) return false;
+  delete target[key];
+  return true;
+}
+
+function jsonVersionOnly(beforeContent, afterContent, pointers) {
+  const before = parseJson(beforeContent);
+  const after = parseJson(afterContent);
+  for (const pointer of pointers) {
+    const beforeValue = pointerValue(before, pointer);
+    const afterValue = pointerValue(after, pointer);
+    if (beforeValue === undefined && afterValue === undefined) continue;
+    if (beforeValue === undefined) {
+      if (!deletePointer(after, pointer)) return `version field ${pointer.join(".")} was added`;
+      continue;
+    }
+    if (!replacePointer(after, pointer, beforeValue)) {
+      return `version field ${pointer.join(".")} was removed`;
+    }
+  }
+  return jsonDifference(before, after);
 }
 
 function tomlSection(content, section) {
@@ -93,274 +147,90 @@ function tomlSection(content, section) {
   return { lines, start, end };
 }
 
-function parseTomlVersion(content, section) {
-  const { lines, start, end } = tomlSection(content, section);
-  const line = lines.slice(start + 1, end).find((candidate) => /^\s*version\s*=/.test(candidate));
-  if (!line) throw new Error(`cannot find version in [${section}]`);
-  const match = line.match(/^\s*version\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$/);
-  if (!match) throw new Error(`version in [${section}] is not a quoted string`);
-  const value = match[1] ?? match[2];
-  if (!isVersion(value)) throw new Error(`version in [${section}] is not MAJOR.MINOR.PATCH`);
-  return value;
+function tomlVersionOnly(beforeContent, afterContent, section) {
+  const normalized = (content) => {
+    const { lines, start, end } = tomlSection(content, section);
+    for (let index = start + 1; index < end; index += 1) {
+      const match = lines[index].match(/^(\s*version\s*=\s*)(?:"[^"]+"|'[^']+')(\s*(?:#.*)?)$/);
+      if (!match) continue;
+      lines[index] = `${match[1]}<version>${match[2]}`;
+      return lines.join("\n");
+    }
+    throw new Error(`cannot find version in [${section}]`);
+  };
+  if (normalized(beforeContent) === normalized(afterContent)) return null;
+  return `[${section}] changed more than the version field`;
 }
 
-function readVersion(content, rule) {
-  if (rule.type === "plain") {
-    const value = content.trim();
-    if (!isVersion(value)) throw new Error("is not MAJOR.MINOR.PATCH");
-    return value;
-  }
-  if (rule.type === "json") return parseJsonVersion(content, rule.pointers);
-  if (rule.type === "toml") return parseTomlVersion(content, rule.section);
-  throw new Error(`unsupported version adapter: ${rule.type}`);
+function clip(text) {
+  const value = String(text);
+  return value.length > 180 ? `${value.slice(0, 177)}...` : value;
 }
 
-function codeownersMatch(pattern, file) {
-  if (pattern === "*") return true;
-  let value = pattern;
-  if (value.startsWith("!")) return false;
-  const anchored = value.startsWith("/");
-  if (anchored) value = value.slice(1);
-  const directory = value.endsWith("/");
-  if (directory) value = value.slice(0, -1);
-  let expression = "";
-  for (let index = 0; index < value.length; index += 1) {
-    const char = value[index];
-    if (char === "*") {
-      if (value[index + 1] === "*") {
-        expression += ".*";
-        index += 1;
-      } else {
-        expression += "[^/]*";
-      }
-    } else if (char === "?") {
-      expression += "[^/]";
-    } else {
-      expression += char.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    }
-  }
-  const prefix = anchored ? "^" : "(?:^|.*/)";
-  const suffix = directory ? "(?:/.*)?$" : "$";
-  return new RegExp(`${prefix}${expression}${suffix}`).test(file);
-}
-
-function findCodeowners(root) {
-  for (const candidate of [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]) {
-    const file = path.join(root, candidate);
-    if (existsSync(file)) return file;
-  }
-  return null;
-}
-
-function checkCodeowners(root, failures) {
-  const file = findCodeowners(root);
-  if (!file) {
-    failures.push({ rule: "guard-integrity", message: "CODEOWNERS is missing" });
-    return;
-  }
-  const lines = readFileSync(file, "utf8")
-    .split(/\r?\n/)
-    .map((line) => line.replace(/#.*$/, "").trim())
-    .filter(Boolean)
-    .map((line) => line.split(/\s+/));
-  for (const required of CODEOWNED_FILES) {
-    let owners = [];
-    for (const [pattern, ...rest] of lines) {
-      if (codeownersMatch(pattern, required)) owners = rest;
-    }
-    if (owners.length === 0) {
-      failures.push({ rule: "guard-integrity", message: `CODEOWNERS does not cover ${required}` });
-      continue;
-    }
-    if (owners.some((owner) => owner === "@owner" || owner === "@your-handle" || owner === "@<owner>")) {
-      failures.push({ rule: "guard-integrity", message: `CODEOWNERS still uses a placeholder owner for ${required}` });
-    }
+function parseVersionContent(content, rule) {
+  if (content == null) return { missing: true, version: null, error: null };
+  try {
+    return { missing: false, version: readVersion(content, rule), error: null };
+  } catch (error) {
+    return { missing: false, version: null, error: error.message };
   }
 }
 
-function checkGuardFiles(root, canonicalGuard, failures) {
-  const guardPath = path.join(root, ".github/workflows/guard.yml");
-  if (!existsSync(guardPath)) {
-    failures.push({ rule: "guard-integrity", message: ".github/workflows/guard.yml is missing" });
-  } else {
-    const guard = readFileSync(guardPath, "utf8");
-    for (const marker of REQUIRED_RULES) {
-      if (!guard.includes(marker)) {
-        failures.push({ rule: "guard-integrity", message: `guard.yml lost the "${marker}" rule` });
-      }
-    }
-    if (canonicalGuard !== undefined && guard !== canonicalGuard) {
-      failures.push({ rule: "guard-integrity", message: "guard.yml does not match the pinned guard template" });
-    }
-  }
-  const agentsPath = path.join(root, "AGENTS.md");
-  if (!existsSync(agentsPath)) {
-    failures.push({ rule: "guard-integrity", message: "AGENTS.md is missing" });
-  } else {
-    const agents = readFileSync(agentsPath, "utf8");
-    if (!agents.includes("<!-- strict-git-repo:begin -->") || !agents.includes("<!-- strict-git-repo:end -->")) {
-      failures.push({ rule: "guard-integrity", message: "AGENTS.md is missing the strict-git-repo managed block" });
+function versionDelta(beforeContent, afterContent, rule) {
+  const before = parseVersionContent(beforeContent, rule);
+  const after = parseVersionContent(afterContent, rule);
+  const sameError = Boolean(before.error && after.error && before.error === after.error);
+  const changed = !sameError && (
+    before.missing !== after.missing
+    || before.version !== after.version
+    || Boolean(before.error) !== Boolean(after.error)
+  );
+  let extra = null;
+  if (beforeContent != null && afterContent != null && (rule.type === "json" || rule.type === "toml")) {
+    try {
+      extra = rule.type === "json"
+        ? jsonVersionOnly(beforeContent, afterContent, rule.pointers ?? [["version"]])
+        : tomlVersionOnly(beforeContent, afterContent, rule.section);
+    } catch (error) {
+      extra = error.message;
     }
   }
-  checkCodeowners(root, failures);
+  return {
+    changed,
+    before: before.version,
+    after: after.version,
+    extra,
+    error: sameError ? null : (before.error || after.error),
+  };
 }
 
-export function guardFileFailures({ cwd = process.cwd(), canonicalGuard } = {}) {
-  const failures = [];
-  checkGuardFiles(cwd, canonicalGuard, failures);
-  return failures;
+function showFile(git, spec) {
+  const shown = git(["show", spec], { allowFail: true });
+  return shown.status === 0 ? shown.stdout : null;
 }
 
-function checkConventional(subject) {
-  if (!subject || EXEMPT.test(subject)) return true;
-  return CONVENTIONAL.test(subject);
-}
-
-function mainBranch(git, env) {
-  if (env.MAIN_BRANCH) return env.MAIN_BRANCH;
-  const remote = git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], { allowFail: true });
-  if (remote.status === 0) return remote.stdout.trim().replace(/^origin\//, "");
-  return "main";
-}
-
-function runChecks({ cwd = process.cwd(), env = process.env, canonicalGuard } = {}) {
-  const git = makeGit(cwd);
-  const failures = [];
-  const add = (rule, message) => failures.push({ rule, message });
-
-  // >>> strict-git-repo check:guard-integrity
-  checkGuardFiles(cwd, canonicalGuard, failures);
-  // <<< strict-git-repo check:guard-integrity
-
-  const headResult = env.HEAD_SHA
-    ? { status: 0, stdout: env.HEAD_SHA }
-    : git(["rev-parse", "--verify", "--quiet", "HEAD"], { allowFail: true });
-  if (headResult.status !== 0) return failures;
-  const head = headResult.stdout.trim();
-  const refType = env.REF_TYPE || (env.TAG ? "tag" : "");
-
-  if (refType === "tag" && env.TAG) {
-    // >>> strict-git-repo check:tag-release-ancestor
-    if (!env.TAG.startsWith("v") || !isVersion(env.TAG.slice(1))) {
-      add("tag-release-ancestor", `tag ${env.TAG} is not vMAJOR.MINOR.PATCH`);
-    } else {
-      const tag = env.TAG;
-      const version = tag.slice(1);
-      const tagCommit = git(["rev-parse", `${tag}^{commit}`]).stdout.trim();
-      const subject = git(["log", "-1", "--format=%s", tagCommit]).stdout.trim();
-      if (subject !== `chore(release): v${version}`) {
-        add("tag-release-ancestor", `tag ${tag} points at "${subject}", not "chore(release): v${version}"`);
-      }
-      const snapshot = snapshotAt(git, tagCommit);
-      if (snapshot.error) add("tag-release-ancestor", snapshot.error);
-      else if (snapshot.version !== version) {
-        add("tag-release-ancestor", `tag ${tag} does not match version fields (${snapshot.version ?? "none"})`);
-      }
-      const main = mainBranch(git, env);
-      const mainRef = git(["show-ref", "--verify", "--quiet", `refs/remotes/origin/${main}`], { allowFail: true }).status === 0
-        ? `origin/${main}`
-        : main;
-      if (git(["rev-parse", "--verify", "--quiet", mainRef], { allowFail: true }).status !== 0) {
-        add("tag-release-ancestor", `cannot find ${mainRef} to verify tag ancestry`);
-      } else if (git(["merge-base", "--is-ancestor", tagCommit, mainRef], { allowFail: true }).status !== 0) {
-        add("tag-release-ancestor", `tag ${tag} is not reachable from ${main}`);
-      }
-    }
-    // <<< strict-git-repo check:tag-release-ancestor
-  } else {
-    let base = env.BASE_SHA || null;
-    if (env.EVENT === "pull_request" && base && head) {
-      const merged = git(["merge-base", base, head], { allowFail: true });
-      if (merged.status === 0) base = merged.stdout.trim();
-    }
-    if (!base && env.BEFORE_SHA && !/^0+$/.test(env.BEFORE_SHA)) base = env.BEFORE_SHA;
-    if (!base && !env.BEFORE_SHA && !env.BASE_SHA) {
-      const previous = git(["rev-parse", "--verify", "--quiet", "HEAD^"], { allowFail: true });
-      if (previous.status === 0) base = previous.stdout.trim();
-    }
-    const commits = base
-      ? git(["rev-list", "--no-merges", `${base}..${head}`]).stdout.split("\n").map((line) => line.trim()).filter(Boolean)
-      : [head];
-
-    // >>> strict-git-repo check:conventional-commits
-    for (const commit of commits) {
-      const subject = git(["log", "-1", "--format=%s", commit]).stdout.trim();
-      if (!checkConventional(subject)) {
-        add("conventional-commits", `${commit.slice(0, 7)} is not a Conventional Commit: ${subject}`);
-      }
-    }
-    if (env.PR_TITLE && !checkConventional(env.PR_TITLE)) {
-      add("conventional-commits", `PR title is not a Conventional Commit: ${env.PR_TITLE}`);
-    }
-    // <<< strict-git-repo check:conventional-commits
-
-    let released = null;
-    // >>> strict-git-repo check:version-release-only
-    for (const commit of commits) {
-      const parent = git(["rev-parse", "--verify", "--quiet", `${commit}^`], { allowFail: true });
-      const parentCommit = parent.status === 0 ? parent.stdout.trim() : null;
-      if (!parentCommit) {
-        const subject = git(["log", "-1", "--format=%s", commit]).stdout.trim();
-        if (subject.startsWith("chore(release): v")) {
-          const snapshot = snapshotAt(git, commit);
-          if (snapshot.error) {
-            add("version-release-only", `${commit.slice(0, 7)}: ${snapshot.error}`);
-          } else if (!snapshot.version) {
-            add("version-release-only", `${commit.slice(0, 7)} is a release commit but has no version field`);
-          } else {
-            if (subject !== `chore(release): v${snapshot.version}`) {
-              add("version-release-only", `${commit.slice(0, 7)} changes the version outside a matching release commit`);
-            }
-            released = snapshot.version;
-          }
-        }
-        continue;
-      }
-      const changed = git(["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", commit])
-        .stdout.split("\n").map((line) => line.trim()).filter(Boolean);
-      const touched = changed.filter((file) => versionRule(file));
-      if (touched.length === 0) continue;
-      const subject = git(["log", "-1", "--format=%s", commit]).stdout.trim();
-      const next = snapshotAt(git, commit);
-      const before = parentCommit ? snapshotAt(git, parentCommit) : null;
-      if (next.error) {
-        if (before?.error === next.error) continue;
-        add("version-release-only", `${commit.slice(0, 7)} changes ${touched.join(", ")}: ${next.error}`);
-        continue;
-      }
-      if (!next.version) {
-        add("version-release-only", `${commit.slice(0, 7)} changes ${touched.join(", ")} but no version can be read`);
-        continue;
-      }
-      if (before?.version === next.version) continue;
-      const expected = `chore(release): v${next.version}`;
-      if (subject !== expected) {
-        add("version-release-only", `${commit.slice(0, 7)} changes ${touched.join(", ")} outside a release commit`);
-      }
-      if (before?.version && compareVersions(next.version, before.version) <= 0) {
-        add("version-release-only", `${commit.slice(0, 7)} must increase the version (${before.version} -> ${next.version})`);
-      }
-      released = next.version;
-    }
-    // <<< strict-git-repo check:version-release-only
-
-    if (env.PR_TITLE) {
-      if (released && env.PR_TITLE !== `chore(release): v${released}`) {
-        add("version-release-only", `a version change needs the PR title "chore(release): v${released}"`);
-      }
-      if (!released && env.PR_TITLE.startsWith("chore(release):")) {
-        add("version-release-only", "a release PR title must change a version field");
-      }
-    }
+function parseNameStatus(text) {
+  const parts = text.split("\0");
+  const entries = [];
+  for (let index = 0; index < parts.length - 1; index += 2) {
+    const status = parts[index];
+    const file = parts[index + 1];
+    if (!status || !file) continue;
+    entries.push({ status, file });
   }
+  return entries;
+}
 
-  return failures;
+function parentsOf(git, commit) {
+  const result = git(["rev-list", "--parents", "-n", "1", commit], { allowFail: true });
+  if (result.status !== 0) return [];
+  return result.stdout.trim().split(/\s+/).filter(Boolean).slice(1);
 }
 
 function snapshotPaths(git, commit) {
-  const files = git(["ls-tree", "-r", "--name-only", commit]).stdout
-    .split("\n").map((line) => line.trim()).filter(Boolean);
-  return files.filter((file) => versionRule(file));
+  const listed = git(["ls-tree", "-r", "--name-only", "-z", commit], { allowFail: true });
+  if (listed.status !== 0) return [];
+  return listed.stdout.split("\0").filter((file) => file && versionRule(file));
 }
 
 function snapshotAt(git, commit) {
@@ -368,32 +238,460 @@ function snapshotAt(git, commit) {
   const values = [];
   const details = [];
   for (const file of files) {
-    const shown = git(["show", `${commit}:${file}`], { allowFail: true });
-    if (shown.status !== 0) continue;
+    const content = showFile(git, `${commit}:${file}`);
+    if (content == null) continue;
     try {
-      const value = readVersion(shown.stdout, versionRule(file));
+      const value = readVersion(content, versionRule(file));
       values.push(value);
       details.push(`${file}=${value}`);
     } catch (error) {
-      return { error: `${file}: ${error.message}` };
+      return { error: `${file}: ${error.message}`, version: null };
     }
   }
   const distinct = new Set(values);
-  if (distinct.size > 1) return { error: `version fields disagree: ${details.join(", ")}` };
-  return { version: values[0] ?? null };
+  if (distinct.size > 1) return { error: `version fields disagree: ${details.join(", ")}`, version: null };
+  return { version: values[0] ?? null, error: null };
+}
+
+function diffAgainstParent(git, commit) {
+  const result = git(
+    ["diff-tree", "--root", "--no-commit-id", "--no-renames", "--name-status", "-r", "-z", commit],
+    { allowFail: true },
+  );
+  if (result.status !== 0) {
+    const detail = (result.stderr || result.stdout || "").trim();
+    return { error: detail || "git diff-tree failed", entries: [] };
+  }
+  return { error: null, entries: parseNameStatus(result.stdout) };
+}
+
+function rangeText(before, after) {
+  if (before && after) return ` (${before} -> ${after})`;
+  if (after) return ` (${after})`;
+  if (before) return ` (${before} -> none)`;
+  return "";
+}
+
+function pushIssue(issues, file, message, kind) {
+  issues.push({ rule: VERSION_RULE, file, message: clip(message), kind });
+}
+
+function assessFileChange({ previous, current, rule, parentVersion, release, label, file, issues, changedVersionFiles }) {
+  const deleted = previous != null && current == null;
+  const added = previous == null && current != null;
+  const parsedPrevious = previous == null ? null : parseVersionContent(previous, rule);
+  const parsedCurrent = current == null ? null : parseVersionContent(current, rule);
+  const delta = !deleted && !added && previous != null
+    ? versionDelta(previous, current, rule)
+    : {
+      changed: deleted || added,
+      before: parsedPrevious?.version ?? null,
+      after: parsedCurrent?.version ?? null,
+      extra: null,
+      error: parsedCurrent?.error || parsedPrevious?.error || null,
+    };
+  const projectVersionChanged = deleted || (added
+    ? !(parentVersion && delta.after === parentVersion)
+    : delta.changed);
+  if (projectVersionChanged) changedVersionFiles.push(file);
+  const prefix = label ? `${label} ` : "";
+  if (!release) {
+    if (deleted) {
+      pushIssue(issues, file, `${prefix}deletes ${file} outside a release commit`, "delete");
+    } else if (projectVersionChanged) {
+      const detail = delta.error ? `: ${delta.error}` : rangeText(delta.before, delta.after);
+      pushIssue(
+        issues,
+        file,
+        `${prefix}changes ${file} version outside a release commit${detail}`,
+        "hand-edit",
+      );
+    }
+    return;
+  }
+  if (added && (rule.type === "json" || rule.type === "toml")) {
+    pushIssue(
+      issues,
+      file,
+      `${prefix}adds ${file}; a release may only change an existing version field`,
+      "add",
+    );
+  }
+  if (!added && !deleted && delta.extra) {
+    pushIssue(
+      issues,
+      file,
+      `${prefix}changes ${file} outside its version field: ${delta.extra}`,
+      "extra",
+    );
+  }
+}
+
+export function checkCommitVersionChange(cwd, sha) {
+  const git = makeGit(cwd);
+  const resolved = git(["rev-parse", "--verify", "--quiet", `${sha}^{commit}`], { allowFail: true });
+  if (resolved.status !== 0) {
+    return {
+      changedVersionFiles: [],
+      issues: [{ rule: VERSION_RULE, file: null, message: `cannot resolve ${sha}`, kind: "snapshot" }],
+    };
+  }
+  const commit = resolved.stdout.trim();
+  const subject = git(["log", "-1", "--format=%s", commit], { allowFail: true }).stdout.trim();
+  const releaseVersion = isReleaseSubject(subject);
+  const parents = parentsOf(git, commit);
+  const changedVersionFiles = [];
+  const issues = [];
+  if (parents.length === 0 && !releaseVersion) return { changedVersionFiles, issues };
+
+  const diff = diffAgainstParent(git, commit);
+  if (diff.error) {
+    pushIssue(issues, null, `${commit.slice(0, 7)}: ${diff.error}`, "snapshot");
+    return { changedVersionFiles, issues };
+  }
+  const parent = parents[0] ?? null;
+  const parentSnapshot = parent ? snapshotAt(git, parent) : { version: null, error: null };
+  const label = commit.slice(0, 7);
+  for (const entry of diff.entries) {
+    const rule = versionRule(entry.file);
+    if (!rule) continue;
+    const deleted = entry.status.startsWith("D");
+    assessFileChange({
+      previous: parent ? showFile(git, `${parent}:${entry.file}`) : null,
+      current: deleted ? null : showFile(git, `${commit}:${entry.file}`),
+      rule,
+      parentVersion: parentSnapshot.version,
+      release: Boolean(releaseVersion),
+      label,
+      file: entry.file,
+      issues,
+      changedVersionFiles,
+    });
+  }
+  if (releaseVersion) {
+    for (const entry of diff.entries) {
+      if (versionRule(entry.file) || RELEASE_EXTRA_FILES.has(entry.file)) continue;
+      pushIssue(
+        issues,
+        entry.file,
+        `${label} may only change version files and CHANGELOG.md; found ${entry.file}`,
+        "unrelated",
+      );
+    }
+    const next = snapshotAt(git, commit);
+    if (next.error) pushIssue(issues, null, `${label}: ${next.error}`, "snapshot");
+    else if (!next.version) {
+      pushIssue(issues, null, `${label} is a release commit but has no version field`, "snapshot");
+    } else if (releaseVersion !== next.version) {
+      pushIssue(
+        issues,
+        null,
+        `${label} release subject v${releaseVersion} does not match version fields (${next.version})`,
+        "subject",
+      );
+    }
+    if (parentSnapshot.error) pushIssue(issues, null, `${label}: parent ${parentSnapshot.error}`, "snapshot");
+    if (parentSnapshot.version && next.version && compareVersions(next.version, parentSnapshot.version) <= 0) {
+      pushIssue(
+        issues,
+        null,
+        `${label} must increase the version (${parentSnapshot.version} -> ${next.version})`,
+        "regression",
+      );
+    }
+  } else if (parent) {
+    const next = snapshotAt(git, commit);
+    if (next.error && next.error !== parentSnapshot.error && next.error.startsWith("version fields disagree")) {
+      pushIssue(issues, null, `${label}: ${next.error}`, "snapshot");
+    }
+  }
+  return { changedVersionFiles: [...new Set(changedVersionFiles)], issues };
+}
+
+export function checkStagedVersionChanges(cwd, { allowRelease = false } = {}) {
+  const git = makeGit(cwd);
+  const inside = git(["rev-parse", "--is-inside-work-tree"], { allowFail: true });
+  if (inside.status !== 0 || inside.stdout.trim() !== "true") {
+    return {
+      changedVersionFiles: [],
+      issues: [{ rule: VERSION_RULE, file: null, message: "not a git repository", kind: "snapshot" }],
+    };
+  }
+  const head = git(["rev-parse", "--verify", "--quiet", "HEAD"], { allowFail: true });
+  if (head.status !== 0) return { changedVersionFiles: [], issues: [] };
+  const diff = git(["diff", "--cached", "--name-status", "--no-renames", "-z"], { allowFail: true });
+  if (diff.status !== 0) {
+    const detail = (diff.stderr || diff.stdout || "").trim();
+    return {
+      changedVersionFiles: [],
+      issues: [{
+        rule: VERSION_RULE,
+        file: null,
+        message: `cannot read the staged diff${detail ? `: ${detail}` : ""}`,
+        kind: "snapshot",
+      }],
+    };
+  }
+  const parentSnapshot = snapshotAt(git, "HEAD");
+  const changedVersionFiles = [];
+  const issues = [];
+  for (const entry of parseNameStatus(diff.stdout)) {
+    const rule = versionRule(entry.file);
+    if (!rule) continue;
+    assessFileChange({
+      previous: showFile(git, `HEAD:${entry.file}`),
+      current: entry.status.startsWith("D") ? null : showFile(git, `:0:${entry.file}`),
+      rule,
+      parentVersion: parentSnapshot.version,
+      release: allowRelease,
+      label: "",
+      file: entry.file,
+      issues,
+      changedVersionFiles,
+    });
+  }
+  return { changedVersionFiles: [...new Set(changedVersionFiles)], issues };
+}
+
+function resolveCommit(git, ref) {
+  if (!ref || /^0+$/.test(ref)) return null;
+  const result = git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { allowFail: true });
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
+function detectMainBranch(git, preferred) {
+  if (preferred) return preferred;
+  const remote = git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], { allowFail: true });
+  if (remote.status === 0) return remote.stdout.trim().replace(/^origin\//, "");
+  for (const branch of ["main", "master"]) {
+    if (git(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], { allowFail: true }).status === 0) {
+      return branch;
+    }
+  }
+  const current = git(["symbolic-ref", "--quiet", "--short", "HEAD"], { allowFail: true });
+  if (current.status === 0) return current.stdout.trim();
+  return "main";
+}
+
+function mainRefs(git, branch) {
+  const refs = [];
+  if (git(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], { allowFail: true }).status === 0) {
+    refs.push(`refs/heads/${branch}`);
+  }
+  if (git(["show-ref", "--verify", "--quiet", `refs/remotes/origin/${branch}`], { allowFail: true }).status === 0) {
+    refs.push(`refs/remotes/origin/${branch}`);
+  }
+  return refs;
+}
+
+function isAncestor(git, ancestor, descendant) {
+  return git(["merge-base", "--is-ancestor", ancestor, descendant], { allowFail: true }).status === 0;
+}
+
+export function checkTag(cwd, tag, { mainBranch: mainBranchName } = {}) {
+  const git = makeGit(cwd);
+  const failures = [];
+  const add = (message, { commit = null, severity = "fail" } = {}) => {
+    const failure = { rule: "tag-release-ancestor", message, severity };
+    if (commit) failure.commit = commit;
+    failures.push(failure);
+  };
+  if (typeof tag !== "string" || !tag.startsWith("v") || !isVersion(tag.slice(1))) {
+    add(`tag ${tag} is not vMAJOR.MINOR.PATCH`);
+    return { ok: false, failures };
+  }
+  const version = tag.slice(1);
+  const commit = resolveCommit(git, tag);
+  if (!commit) {
+    add(`cannot resolve tag ${tag}`);
+    return { ok: false, failures };
+  }
+  const subject = git(["log", "-1", "--format=%s", commit], { allowFail: true }).stdout.trim();
+  if (isReleaseSubject(subject) !== version) {
+    add(`tag ${tag} points at "${subject}", not "chore(release): v${version}"`, { commit });
+  } else {
+    const change = checkCommitVersionChange(cwd, commit);
+    for (const issue of change.issues) add(issue.message, { commit });
+  }
+  const snapshot = snapshotAt(git, commit);
+  if (snapshot.error) add(`${commit.slice(0, 7)}: ${snapshot.error}`, { commit });
+  else if (snapshot.version !== version) {
+    add(`tag ${tag} does not match version fields (${snapshot.version ?? "none"})`, { commit });
+  }
+  const branch = detectMainBranch(git, mainBranchName);
+  const refs = mainRefs(git, branch);
+  if (refs.length === 0) {
+    add(`cannot find ${branch} to verify tag ancestry`, { commit, severity: "warn" });
+  } else if (!refs.some((ref) => isAncestor(git, commit, ref))) {
+    add(`tag ${tag} is not reachable from ${branch}`, { commit, severity: "warn" });
+  }
+  const seen = new Set();
+  const unique = failures.filter((failure) => {
+    if (seen.has(failure.message)) return false;
+    seen.add(failure.message);
+    return true;
+  });
+  return { ok: unique.length === 0, failures: unique };
+}
+
+function listRange(git, base, head) {
+  if (!base) {
+    const listed = git(["rev-list", head], { allowFail: true });
+    if (listed.status !== 0) return [];
+    return listed.stdout.split("\n").map((line) => line.trim()).filter(Boolean);
+  }
+  if (base === head) return [];
+  const listed = git(["rev-list", `${base}..${head}`], { allowFail: true });
+  if (listed.status !== 0) return null;
+  return listed.stdout.split("\n").map((line) => line.trim()).filter(Boolean);
+}
+
+function resolveRange(git, { base, head, before, event }) {
+  const headCommit = resolveCommit(git, head || "HEAD");
+  if (!headCommit) return { empty: true, commits: [], headCommit: null, baseCommit: null };
+  const zeroBase = base && /^0+$/.test(base);
+  const zeroBefore = before && /^0+$/.test(before);
+  let baseCommit = null;
+  if (base && !zeroBase) {
+    baseCommit = resolveCommit(git, base);
+    if (!baseCommit) return { error: `cannot resolve base ${base}` };
+    if (event === "pull_request" || event === "pull_request_target") {
+      const merged = git(["merge-base", baseCommit, headCommit], { allowFail: true });
+      if (merged.status === 0) baseCommit = merged.stdout.trim();
+    }
+  } else if (before && !zeroBefore) {
+    baseCommit = resolveCommit(git, before);
+    if (!baseCommit) return { error: `cannot resolve ${before}` };
+  } else if (!base && !before) {
+    baseCommit = resolveCommit(git, `${headCommit}^`);
+  }
+  const commits = listRange(git, zeroBefore ? null : baseCommit, headCommit);
+  if (commits == null) return { error: `cannot list commits from ${base || before || "HEAD"} to ${head || "HEAD"}` };
+  return { commits, headCommit, baseCommit: zeroBefore ? null : baseCommit };
+}
+
+function hasCompliantRelease(cwd, git, commits, version) {
+  for (const commit of commits) {
+    const subject = git(["log", "-1", "--format=%s", commit], { allowFail: true }).stdout.trim();
+    if (isReleaseSubject(subject) !== version) continue;
+    if (checkCommitVersionChange(cwd, commit).issues.length === 0) return true;
+  }
+  return false;
+}
+
+export function runChecks({
+  cwd = process.cwd(),
+  base,
+  head,
+  prTitle,
+  tag,
+  mainBranch: mainBranchName,
+  env,
+} = {}) {
+  const explicit = base !== undefined || head !== undefined || prTitle !== undefined || tag !== undefined;
+  const source = env ?? (explicit ? {} : process.env);
+  const resolvedTag = tag !== undefined
+    ? tag
+    : ((source.REF_TYPE === "tag" || source.EVENT === "tag") && source.TAG ? source.TAG : null);
+  const resolvedTitle = prTitle !== undefined ? prTitle : (source.PR_TITLE || null);
+  const resolvedHead = head !== undefined ? head : (source.HEAD_SHA || "HEAD");
+  const resolvedBase = base !== undefined ? base : (source.BASE_SHA || null);
+  const resolvedBefore = base !== undefined || source.BASE_SHA ? null : (source.BEFORE_SHA || null);
+  const resolvedMain = mainBranchName !== undefined ? mainBranchName : (source.MAIN_BRANCH || null);
+  const event = source.EVENT || "";
+  const git = makeGit(cwd);
+  const failures = [];
+  const add = (rule, message, commit) => {
+    const failure = { rule, message };
+    if (commit) failure.commit = commit;
+    failures.push(failure);
+  };
+  const inside = git(["rev-parse", "--is-inside-work-tree"], { allowFail: true });
+  if (inside.status !== 0 || inside.stdout.trim() !== "true") {
+    add(VERSION_RULE, "not a git repository");
+    return { ok: false, failures };
+  }
+
+  if (resolvedTag) {
+    // >>> strict-git-repo check:tag-release-ancestor
+    const result = checkTag(cwd, resolvedTag, { mainBranch: resolvedMain });
+    for (const failure of result.failures) add(failure.rule, failure.message, failure.commit);
+    // <<< strict-git-repo check:tag-release-ancestor
+    return { ok: failures.length === 0, failures };
+  }
+
+  const range = resolveRange(git, {
+    base: resolvedBase,
+    head: resolvedHead,
+    before: resolvedBefore,
+    event,
+  });
+  if (range.error) {
+    add(VERSION_RULE, range.error);
+    return { ok: false, failures };
+  }
+  if (range.empty) return { ok: true, failures };
+  const commits = range.commits;
+
+  // >>> strict-git-repo check:conventional-commits
+  for (const commit of commits) {
+    const subject = git(["log", "-1", "--format=%s", commit], { allowFail: true }).stdout.trim();
+    const allowMerge = parentsOf(git, commit).length > 1;
+    if (!isConventionalSubject(subject, { allowMerge })) {
+      add("conventional-commits", `${commit.slice(0, 7)} is not a Conventional Commit: ${subject}`, commit);
+    }
+  }
+  if (resolvedTitle && !isConventionalSubject(resolvedTitle)) {
+    add("conventional-commits", `PR title is not a Conventional Commit: ${resolvedTitle}`);
+  }
+  // <<< strict-git-repo check:conventional-commits
+
+  // >>> strict-git-repo check:version-release-only
+  let released = null;
+  for (const commit of commits) {
+    const change = checkCommitVersionChange(cwd, commit);
+    for (const issue of change.issues) add(issue.rule, issue.message, commit);
+    const subject = git(["log", "-1", "--format=%s", commit], { allowFail: true }).stdout.trim();
+    const releaseVersion = isReleaseSubject(subject);
+    if (releaseVersion && change.issues.length === 0) released = releaseVersion;
+  }
+  if (range.baseCommit && range.headCommit && range.baseCommit !== range.headCommit) {
+    const before = snapshotAt(git, range.baseCommit);
+    const after = snapshotAt(git, range.headCommit);
+    if (before.error) add(VERSION_RULE, `cannot read the base version: ${before.error}`);
+    else if (after.error) add(VERSION_RULE, `cannot read the resulting version: ${after.error}`);
+    else if (before.version && !after.version) {
+      add(VERSION_RULE, `version fields disappeared (${before.version} -> none)`);
+    } else if (before.version && after.version && compareVersions(after.version, before.version) < 0) {
+      add(VERSION_RULE, `version regressed from ${before.version} to ${after.version}`);
+    } else if (after.version && before.version !== after.version
+      && !hasCompliantRelease(cwd, git, commits, after.version)) {
+      const from = before.version ? `from ${before.version} ` : "";
+      add(VERSION_RULE, `version increased ${from}to ${after.version} without a compliant release commit`);
+    }
+  }
+  if (resolvedTitle) {
+    if (released && resolvedTitle !== `chore(release): v${released}`) {
+      add(VERSION_RULE, `a version change needs the PR title "chore(release): v${released}"`);
+    }
+    if (!released && isReleaseSubject(resolvedTitle)) {
+      add(VERSION_RULE, "a release PR title must change a version field");
+    }
+  }
+  // <<< strict-git-repo check:version-release-only
+
+  return { ok: failures.length === 0, failures };
 }
 
 function main() {
-  const failures = runChecks();
-  if (failures.length === 0) {
+  const result = runChecks();
+  if (result.ok) {
     console.log("guard: ok");
     return;
   }
-  for (const failure of failures) console.error(`guard: ${failure.rule}: ${failure.message}`);
+  for (const failure of result.failures) console.error(`guard: ${failure.rule}: ${failure.message}`);
   process.exit(1);
 }
-
-export { runChecks };
 
 if (process.env.STRICT_GIT_REPO_GUARD_RUN === "1") {
   try {
