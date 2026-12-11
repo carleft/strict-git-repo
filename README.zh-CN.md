@@ -63,7 +63,7 @@ npx strict-git-repo init
 | --- | --- |
 | `AGENTS.md` | 写入一段 Git 规范区块，你原来写的内容原样保留。 |
 | `.githooks/pre-commit`、`commit-msg`、`pre-push` | 轻量转发脚本调用 CLI，并设置 `git config core.hooksPath .githooks`。 |
-| `.githooks/strict-git-repo-agent-guard`、`.claude/settings.json` | 合并写入 `PreToolUse` Bash 拦截，挡住绕过 hook 和直推 `main`；传 `--agent none` 可跳过。 |
+| `.githooks/strict-git-repo-agent-guard`、`.claude/settings.json` | 可选的 Claude Code `PreToolUse` Bash 拦截，挡住绕过 hook 和直推 `main`，只有传 `--agent claude` 时才生成。 |
 | `.github/workflows/git-guard.yml` | 可选的 PR 检查 workflow，只有传 `--ci` 时才生成。 |
 
 把这些文件提交到短分支再合回主干即可。如果仓库里已有同名自定义脚本，传 `--force` 可覆盖。
@@ -76,7 +76,7 @@ npx strict-git-repo init
 | 命令 | 作用 | 常用参数 |
 | --- | --- | --- |
 | `doctor [dir]` | 只读检查 Git 历史、本地/Agent 拦截与远端保护 | `--commits N`、`--since <ref>`、`--branch`、`--json`、`--offline`、`--strict` |
-| `init [dir]` | 安装本地工作流配置并跑一次 `doctor` | `--branch`、`--agent claude\|none`、`--ci`、`--dry-run`、`--force`、`--yes` |
+| `init [dir]` | 安装本地工作流配置并跑一次 `doctor` | `--branch`、`--agent none\|claude`、`--ci`、`--dry-run`、`--force`、`--yes` |
 | `release [bump]` | 同步更新版本号、写入 `CHANGELOG.md`、提交并打 `vX.Y.Z` 标签（不自动推送） | `patch\|minor\|major\|x.y.z`、`--dry-run`、`--no-changelog`、`--no-tag` |
 | `check` | 开 PR 前检查提交记录、PR 标题、版本改动和标签 | `--base <ref>`、`--range <a..b>`、`--pr-title`、`--tag`、`--json` |
 
