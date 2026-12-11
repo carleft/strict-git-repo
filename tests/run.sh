@@ -157,6 +157,23 @@ check_id() {
   check "$title" "$status" "$expect"
 }
 
+check_field() {
+  local title="$1"
+  local id="$2"
+  local key="$3"
+  local expect="$4"
+  local value
+  value="$(node --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    const report = JSON.parse(readFileSync(process.argv[1], "utf8"));
+    const item = (report.groups || []).flatMap((group) => group.checks).find((check) => check.id === process.argv[2]);
+    if (!item) { process.stdout.write("MISSING\n"); process.exit(0); }
+    const value = item[process.argv[3]];
+    process.stdout.write(value == null ? "" : String(value));
+  ' "$WORK/doctor.json" "$id" "$key")"
+  check "$title" "$value" "$expect"
+}
+
 json_path() {
   node --input-type=module -e '
     import { readFileSync } from "node:fs";
@@ -519,6 +536,111 @@ doctor_json "$tag_ok"
 check_id "valid release tag passes" releaseTags PASS
 contains "valid tag matches its release commit" "matches its release commit" "$json_detail"
 
+seed_legacy_history() {
+  local dir="$1"
+  new_git_repo "$dir"
+  write_versions "$dir" 0.1.0
+  printf '# Demo\n' > "$dir/README.md"
+  git -C "$dir" add -A
+  qcommit "$dir" "chore(release): v0.1.0"
+  git -C "$dir" tag -a v0.1.0 -m v0.1.0
+}
+
+add_clean_release() {
+  local dir="$1"
+  local label="$2"
+  run_in "$dir" node "$CLI" init --yes
+  check_rc "$label: init --yes exits 0" 0 "$rc"
+  git -C "$dir" switch -q -c feat/clean-setup
+  git -C "$dir" add -A
+  qcommit "$dir" "chore: install guardrails"
+  git -C "$dir" switch -q main
+  git -C "$dir" merge --no-ff feat/clean-setup -qm "Merge pull request #2 from feat/clean-setup"
+  run_cli "$dir" release minor
+  check_rc "$label: clean release minor exits 0" 0 "$rc"
+}
+
+legacy_warn="$WORK/doctor-history-legacy"
+seed_legacy_history "$legacy_warn"
+add_clean_release "$legacy_warn" "legacy downgrade"
+doctor_json "$legacy_warn" --offline
+check_id "older violation after a clean release warns" versionHygiene WARN
+contains "legacy version warning names the clean release" "clean since v0.2.0" "$json_detail"
+contains "legacy version warning names older history" "older history" "$json_detail"
+check_field "legacy version warning is marked older" versionHygiene older true
+check_id "older tag after a clean release warns" releaseTags WARN
+contains "legacy tag warning names the latest tag" "latest tag v0.2.0" "$json_detail"
+contains "legacy tag warning names the older tag" "older v0.1.0" "$json_detail"
+check_field "legacy tag warning is marked older" releaseTags older true
+check "legacy downgrade has no failures" "$(json_path "$WORK/doctor.json" summary.fail)" 0
+not_contains "legacy downgrade does not ask to stop hand-editing" "stop hand-editing" "$(json_path "$WORK/doctor.json" nextStep)"
+run_cli "$legacy_warn" doctor --offline --strict
+check_rc "strict mode passes with only older history warnings" 0 "$rc"
+
+active_fail="$WORK/doctor-history-active"
+seed_legacy_history "$active_fail"
+add_clean_release "$active_fail" "active violation"
+printf '0.2.1\n' > "$active_fail/VERSION"
+git -C "$active_fail" add VERSION
+git -C "$active_fail" -c core.hooksPath=/dev/null commit -qm "chore: edit VERSION by hand"
+doctor_json "$active_fail" --offline
+check_id "active hand-edit after a clean release fails" versionHygiene FAIL
+run_cli "$active_fail" doctor --offline --strict
+check_rc "strict mode fails on an active hand-edit" 1 "$rc"
+
+mismatch_fail="$WORK/doctor-history-mismatch"
+seed_legacy_history "$mismatch_fail"
+add_clean_release "$mismatch_fail" "worktree mismatch"
+printf '9.9.9\n' > "$mismatch_fail/VERSION"
+doctor_json "$mismatch_fail" --offline
+check_id "worktree mismatch after a clean release fails" versionHygiene FAIL
+contains "worktree mismatch after a clean release is named" "version fields disagree" "$json_detail"
+
+since_base="$WORK/doctor-since-base"
+seed_legacy_history "$since_base"
+add_clean_release "$since_base" "since baseline"
+doctor_json "$since_base" --offline --since v0.2.0
+check_rc "since baseline json exits 0" 0 "$rc"
+check "since baseline records the ref" "$(json_path "$WORK/doctor.json" since)" "v0.2.0"
+check "since baseline examines no commits" "$(json_path "$WORK/doctor.json" examined)" 0
+check_id "since baseline branch workflow is info" branchWorkflow INFO
+contains "since baseline branch workflow names the ref" "no commits since v0.2.0" "$json_detail"
+check_id "since baseline commit messages are info" commitMessages INFO
+contains "since baseline commit messages name the ref" "no commits since v0.2.0" "$json_detail"
+check_id "since baseline version hygiene passes" versionHygiene PASS
+check_id "since baseline release tags pass" releaseTags PASS
+contains "since baseline release tag names v0.2.0" "v0.2.0" "$json_detail"
+run_cli "$since_base" doctor --offline --since v0.2.0
+contains "since baseline human output shows the empty window" "0 commits since v0.2.0" "$out"
+
+printf 'dirty\n' >> "$since_base/README.md"
+doctor_json "$since_base" --offline --since v0.2.0
+check_id "uncommitted change since a clean release warns" branchWorkflow WARN
+contains "uncommitted change since a clean release is named" "uncommitted changes on main" "$json_detail"
+git -C "$since_base" checkout -- README.md
+
+for n in 1 2; do
+  printf 'direct %s\n' "$n" >> "$since_base/notes.txt"
+  git -C "$since_base" add notes.txt
+  git -C "$since_base" -c core.hooksPath=/dev/null commit -qm "feat: direct $n"
+done
+doctor_json "$since_base" --offline --since v0.2.0
+check_id "direct commits since a clean release warn" branchWorkflow WARN
+contains "direct commits since a clean release are counted" "2/2 commits landed directly on main" "$json_detail"
+not_contains "direct commits since a clean release are not a new repository" "new repository" "$json_detail"
+
+doctor_json "$since_base" --offline --since HEAD
+check_id "no tags at or after HEAD report info" releaseTags INFO
+contains "no tags at or after HEAD are named" "no v* tags since HEAD" "$json_detail"
+
+run_cli "$since_base" doctor --offline --since does-not-exist
+check_rc "unknown since ref exits 1" 1 "$rc"
+contains "unknown since ref is named" "unknown --since ref" "$out"
+doctor_json "$since_base" --offline --since does-not-exist
+check_rc "unknown since ref json exits 1" 1 "$rc"
+check "unknown since ref json is not ok" "$(json_path "$WORK/doctor.json" ok)" false
+check "unknown since ref json records exitCode 1" "$(json_path "$WORK/doctor.json" exitCode)" 1
+
 plain_agents="$WORK/doctor-plain-agents"
 new_git_repo "$plain_agents"
 printf 'Project notes only.\n' > "$plain_agents/AGENTS.md"
@@ -535,7 +657,7 @@ doctor_json "$shape_dir"
 doctor_shape="$(node --input-type=module -e '
   import { readFileSync } from "node:fs";
   const report = JSON.parse(readFileSync(process.argv[1], "utf8"));
-  const keys = ["ok","repo","name","branch","commits","examined","offline","groups","summary","nextStep","exitCode"];
+  const keys = ["ok","repo","name","branch","commits","examined","since","offline","groups","summary","nextStep","exitCode"];
   const missing = keys.filter((key) => !(key in report));
   if (missing.length) { process.stdout.write("missing " + missing.join(",")); process.exit(0); }
   const summary = ["pass","warn","fail","miss","info","skip"].filter((key) => !(key in (report.summary || {})));
