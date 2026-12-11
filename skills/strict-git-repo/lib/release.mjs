@@ -6,9 +6,15 @@ import {
   readVersionSnapshot,
   writeVersionFiles,
 } from "./version-files.mjs";
+import {
+  collectReleaseCommits,
+  hasChangelogVersion,
+  renderChangelogSection,
+  updateChangelog,
+} from "./changelog.mjs";
 
-function git(cwd, args, { allowFail = false } = {}) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+function git(cwd, args, { allowFail = false, env } = {}) {
+  const result = spawnSync("git", args, { cwd, encoding: "utf8", ...(env ? { env } : {}) });
   if (result.error) throw new Error(`git ${args.join(" ")}: ${result.error.message}`);
   if (result.status !== 0 && !allowFail) {
     const detail = (result.stderr || result.stdout || "").trim();
@@ -17,7 +23,7 @@ function git(cwd, args, { allowFail = false } = {}) {
   return result;
 }
 
-export function planRelease({ cwd = process.cwd(), bump = "patch" } = {}) {
+export function planRelease({ cwd = process.cwd(), bump = "patch", changelog = true, date } = {}) {
   const repo = git(cwd, ["rev-parse", "--show-toplevel"], { allowFail: true });
   if (repo.status !== 0) throw new Error("not a Git repository");
   const branch = git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], { allowFail: true });
@@ -33,12 +39,26 @@ export function planRelease({ cwd = process.cwd(), bump = "patch" } = {}) {
     throw new Error(`next version ${next} must be greater than ${current}`);
   }
   const rules = snapshot.rules.length > 0 ? snapshot.rules : [{ path: "VERSION", type: "plain" }];
-  return { cwd, current: snapshot.version, next, rules, branch: branch.stdout.trim() };
+  const plan = { cwd, current: snapshot.version, next, rules, branch: branch.stdout.trim() };
+  if (changelog) {
+    if (hasChangelogVersion(cwd, next)) {
+      throw new Error(`CHANGELOG.md already contains a section for v${next}`);
+    }
+    const commits = collectReleaseCommits(cwd);
+    plan.commitsCount = commits.length;
+    plan.changelogPreview = renderChangelogSection({ version: next, date, commits });
+  }
+  return plan;
 }
 
 export function release(options = {}) {
-  const plan = planRelease(options);
-  const { dryRun = false, noTag = false } = options;
+  const { dryRun = false, noTag = false, noChangelog = false, date } = options;
+  const plan = planRelease({
+    cwd: options.cwd ?? process.cwd(),
+    bump: options.bump ?? "patch",
+    changelog: !noChangelog,
+    date,
+  });
   if (dryRun) return plan;
   if (!noTag) {
     const existing = git(plan.cwd, ["rev-parse", "--verify", "--quiet", `refs/tags/v${plan.next}`], { allowFail: true });
@@ -46,8 +66,15 @@ export function release(options = {}) {
   }
   const changed = writeVersionFiles(plan.cwd, plan.next, plan.rules);
   if (changed.length === 0) throw new Error("version files did not change");
-  git(plan.cwd, ["add", "--", ...changed]);
-  const commit = git(plan.cwd, ["commit", "-m", `chore(release): v${plan.next}`], { allowFail: true });
+  const changelogUpdate = noChangelog
+    ? null
+    : updateChangelog(plan.cwd, { version: plan.next, date });
+  const staged = changelogUpdate ? [...changed, changelogUpdate.path] : changed;
+  git(plan.cwd, ["add", "--", ...staged]);
+  const commit = git(plan.cwd, ["commit", "-m", `chore(release): v${plan.next}`], {
+    allowFail: true,
+    env: { ...process.env, STRICT_GIT_REPO_RELEASE: "1" },
+  });
   if (commit.status !== 0) {
     throw new Error(`release commit failed: ${(commit.stderr || commit.stdout || "").trim()}`);
   }
@@ -57,5 +84,5 @@ export function release(options = {}) {
       throw new Error(`release commit exists, but tagging failed: ${(tag.stderr || tag.stdout || "").trim()}`);
     }
   }
-  return { ...plan, changed };
+  return { ...plan, changed, changelog: changelogUpdate };
 }
