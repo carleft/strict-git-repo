@@ -2,6 +2,25 @@
 
 <!-- releases -->
 
+## v0.4.0 (2026-12-11)
+
+### Breaking Changes
+
+- replace local hooks with server-side guard (`8f30240`)
+
+### Features
+
+- **release**: generate CHANGELOG.md sections from Conventional Commits (`14134ed`)
+- **workflow**: add solo Git hooks, agent PreToolUse guard, and init scaffold (`b28f032`)
+- **doctor**: add read-only history, local, and remote repo audit (`f2fe890`)
+
+### Other
+
+- simplify skill install command and make README wording natural (`510b5de`)
+- polish English and Chinese READMEs with readme-polish standards (`49db573`)
+- update READMEs, assets, CI, and self-host solo workflow guardrails (`f4bdb79`)
+- cover solo workflow hooks, agent guard, doctor, and changelog release (`626d287`)
+
 ## Unreleased
 
 ### ⚠ BREAKING CHANGES
