@@ -2,7 +2,7 @@
 
 # strict-git-repo
 
-**Zero-dependency solo Git workflow guardrails & a read-only repo doctor for you and your coding agent.**
+**Keep your coding agent off `main`, out of version fields, and following Conventional Commits. Zero dependencies.**
 
 [![npm](https://img.shields.io/npm/v/strict-git-repo?style=flat-square&color=0891b2&label=npm)](https://www.npmjs.com/package/strict-git-repo)
 [![Node >=18](https://img.shields.io/badge/node-%3E%3D18-339933?style=flat-square)](package.json)
@@ -14,80 +14,80 @@
 npx strict-git-repo doctor
 ```
 
-[Doctor](#doctor) · [Quick start](#quick-start) · [Why not husky?](#comparison) · [Commands](#commands) · [Agent Skill](#agent-skill) · [简体中文](README.zh-CN.md)
+[Quick check](#check) · [Why not husky?](#comparison) · [Quick setup](#setup) · [Commands](#commands) · [Agent Skill](#agent-skill) · [简体中文](README.zh-CN.md)
 
 </div>
 
-<a id="doctor"></a>
-## Start with the read-only doctor
+<a id="check"></a>
+## Quick check
 
-Run `npx strict-git-repo doctor` in any repository to audit your recent Git history, local/agent guardrails, and optional GitHub branch protection in 3 seconds.
+Run `npx strict-git-repo doctor` in any repository to inspect recent Git history, local hooks, agent command hooks, and optional GitHub branch protection.
 
 ![strict-git-repo read-only doctor output](docs/assets/doctor-demo.svg)
 
 > [!TIP]
-> **Strictly read-only.** `doctor` writes nothing, changes no Git config, and needs no GitHub account or `gh`. It works offline, in local-only repos, and in private GitHub Free repos — every finding points to the exact commit, file, or missing guardrail.
+> `doctor` is read-only. It writes no files, changes no Git config, and needs no GitHub account or `gh`. It works offline and on private GitHub Free repos, pointing straight to the commit, file, or missing hook.
 
 <a id="comparison"></a>
 ## Why not husky + commitlint + rulesets?
 
-Coding agents fail differently from humans: they forget `AGENTS.md` in long sessions, casually bump `package.json` versions mid-feature, and add `--no-verify` the moment a hook pushes back.
+Coding agents forget `AGENTS.md` halfway through a long session, bump `package.json` versions during feature work, and add `--no-verify` the moment a hook pushes back.
 
-| Common AI Git failure | Traditional setup | `strict-git-repo` |
+| What goes wrong | Typical setup | `strict-git-repo` |
 | --- | --- | --- |
-| Commits straight to `main` | `AGENTS.md` soft prompt gets ignored | Local `pre-commit` + `PreToolUse` block it and print `git switch -c ...` |
-| Hand-edits `package.json` version in a feature commit | `commitlint` / Rulesets cannot diff JSON/TOML fields | Field-level diff allows dependency edits while locking `version` to `release` |
-| Skips hooks via `--no-verify` or `HUSKY=0` | Git hooks never run | Claude Code `PreToolUse` hook intercepts bypasses before execution |
-| Private solo repo on GitHub Free | Server-side Rulesets unavailable | Offline-first local + agent layers; `doctor` reports status honestly |
+| Direct commits on `main` | `AGENTS.md` gets ignored over long chats | Local `pre-commit` + `PreToolUse` block it and print `git switch -c ...` |
+| Version edits in feature commits | `commitlint` and Rulesets don't diff JSON/TOML fields | Allows dependency edits while locking `version` to `release` |
+| Skipping hooks via `--no-verify` / `HUSKY=0` | Local Git hooks never run | Claude Code `PreToolUse` stops the command before Git runs |
+| Private solo repo on GitHub Free | Server-side Rulesets aren't available | Works offline with local + agent checks; `doctor` reports GitHub status honestly |
 
-<a id="quick-start"></a>
-## Quick start: install the guardrails
+<a id="setup"></a>
+## Quick setup
 
 ```bash
 npx strict-git-repo init
 ```
 
-![Solo AI Git workflow: 3-layer guardrails and atomic release](docs/assets/workflow-guardrails.svg)
+![Solo AI Git workflow: 3-layer checks and atomic release](docs/assets/workflow-guardrails.svg)
 
-`init` sets up four solo GitHub Flow rules and returns a deterministic `Next step:` instruction whenever a command is blocked, so agents self-correct immediately:
+`init` sets up four GitHub Flow rules. Whenever a command is blocked, it prints a `Next step:` line so the agent can fix it and retry:
 
-1. **No direct commits on `main`** — branch first; direct `main` commits and force pushes are blocked locally.
-2. **Short-lived branches** — work on `feat/*`, `fix/*`, `docs/*`, `chore/*`, `refactor/*`, then merge back.
-3. **Conventional Commits** — `<type>(<scope>): <summary>` for commits and PR titles.
-4. **Release-only version fields & tags** — `VERSION`, `package.json`, `package-lock.json`, `pyproject.toml`, and `Cargo.toml` change only in `chore(release): vX.Y.Z`; hook bypasses (`--no-verify`, `HUSKY=0`, `core.hooksPath`) are intercepted.
+1. No direct commits on `main`. Branch first; local hooks block direct commits and force pushes to `main`.
+2. Short-lived branches (`feat/*`, `fix/*`, `docs/*`, `chore/*`, `refactor/*`), merged back when done.
+3. Conventional Commits (`<type>(<scope>): <summary>`) for commits and PR titles.
+4. Version fields (`VERSION`, `package.json`, `package-lock.json`, `pyproject.toml`, `Cargo.toml`) and `v*` tags only change via `release`. Hook bypasses (`--no-verify`, `HUSKY=0`, `core.hooksPath`) are blocked.
 
 <details>
-<summary><strong>Files written by <code>init</code> (idempotent, preview with <code>--dry-run</code>)</strong></summary>
+<summary><strong>Files written by <code>init</code> (idempotent; preview with <code>--dry-run</code>)</strong></summary>
 
-| Path | Purpose |
+| Path | What it does |
 | --- | --- |
-| `AGENTS.md` | One managed Git workflow block; your existing rules are preserved. |
-| `.githooks/pre-commit`, `commit-msg`, `pre-push` | Thin shims calling the CLI + `git config core.hooksPath .githooks`. |
-| `.githooks/strict-git-repo-agent-guard` & `.claude/settings.json` | Merged `PreToolUse` Bash guard blocking hook bypasses and direct `main` pushes. Skip with `--agent none`. |
-| `.github/workflows/git-guard.yml` | Optional PR check, generated only when passing `--ci`. |
+| `AGENTS.md` | Adds one managed Git workflow block while keeping your own content. |
+| `.githooks/pre-commit`, `commit-msg`, `pre-push` | Thin shims that call the CLI, plus `git config core.hooksPath .githooks`. |
+| `.githooks/strict-git-repo-agent-guard`, `.claude/settings.json` | Merges a `PreToolUse` Bash hook to stop hook bypasses and direct pushes to `main`. Skip with `--agent none`. |
+| `.github/workflows/git-guard.yml` | Optional PR check workflow, added only when you pass `--ci`. |
 
-Commit the scaffold on a short-lived branch and merge it back. Pass `--force` to replace a differing unmanaged hook or workflow.
+Commit these files on a branch and merge them back. Pass `--force` to replace an existing unmanaged hook or workflow.
 
 </details>
 
 <a id="commands"></a>
 ## Commands
 
-| Command | Purpose | Key flags |
+| Command | What it does | Common flags |
 | --- | --- | --- |
-| `doctor [dir]` | Read-only audit of history, local/agent hooks, and remote protection | `--commits N`, `--branch`, `--json`, `--offline`, `--strict` |
-| `init [dir]` | Install the solo workflow scaffold and run `doctor` | `--branch`, `--agent claude\|none`, `--ci`, `--dry-run`, `--force`, `--yes` |
-| `release [bump]` | Bump version fields, update `CHANGELOG.md`, commit + tag `vX.Y.Z` (never pushes) | `patch\|minor\|major\|x.y.z`, `--dry-run`, `--no-changelog`, `--no-tag` |
-| `check` | Validate commits, PR titles, version diffs, and tags before opening a PR | `--base <ref>`, `--range <a..b>`, `--pr-title`, `--tag`, `--json` |
+| `doctor [dir]` | Read-only check of Git history, local/agent hooks, and remote protection | `--commits N`, `--branch`, `--json`, `--offline`, `--strict` |
+| `init [dir]` | Write the local workflow files and run `doctor` | `--branch`, `--agent claude\|none`, `--ci`, `--dry-run`, `--force`, `--yes` |
+| `release [bump]` | Bump version fields, update `CHANGELOG.md`, commit and tag `vX.Y.Z` (never pushes) | `patch\|minor\|major\|x.y.z`, `--dry-run`, `--no-changelog`, `--no-tag` |
+| `check` | Check commits, PR titles, version diffs, and tags before opening a PR | `--base <ref>`, `--range <a..b>`, `--pr-title`, `--tag`, `--json` |
 
 ```bash
-# Audit any repository without modifying a single file
+# Check any repo without modifying files
 npx strict-git-repo doctor --offline
 
-# Preview a release and its generated CHANGELOG.md section
+# Preview the next version bump and CHANGELOG.md entry
 npx strict-git-repo release minor --dry-run
 
-# Create the release commit + annotated tag locally, then push when ready
+# Create the release commit and annotated tag locally, then push yourself
 npx strict-git-repo release minor
 
 # Check your branch before opening a PR
@@ -95,34 +95,30 @@ npx strict-git-repo check --base origin/main
 ```
 
 <details>
-<summary><strong>How <code>release</code> generates <code>CHANGELOG.md</code></strong></summary>
+<summary><strong>How <code>release</code> writes <code>CHANGELOG.md</code></strong></summary>
 
-`release` groups Conventional Commits since the last `v*` tag into **Breaking Changes**, **Features**, **Fixes**, and **Other** (omitting empty groups), and prepends a dated `## vX.Y.Z (YYYY-MM-DD)` section to `CHANGELOG.md`. Use `--no-changelog` to skip it. It refuses a dirty tree, a detached HEAD, a duplicate version heading, or a non-increasing version.
+`release` reads Conventional Commits since the last `v*` tag, groups them into **Breaking Changes**, **Features**, **Fixes**, and **Other** (skipping empty groups), and prepends `## vX.Y.Z (YYYY-MM-DD)` to `CHANGELOG.md`. Pass `--no-changelog` to skip it. It refuses to run on a dirty tree, a detached HEAD, a duplicate changelog heading, or a non-increasing version.
 
 </details>
 
 <a id="agent-skill"></a>
 ## Agent Skill
 
-The repo ships an Agent Skill in [`skills/strict-git-repo`](skills/strict-git-repo/SKILL.md) alongside the zero-dependency CLI. It instructs agents to run `doctor` first, work on short branches, use Conventional Commits, never hand-edit version fields or tags, and leave releases to you.
+Install the skill for Claude Code, Codex, Cursor, or other compatible agents in one command:
 
 ```bash
-# Codex (global skill)
-mkdir -p ~/.codex/skills
-ln -sfn "$PWD/skills/strict-git-repo" ~/.codex/skills/strict-git-repo
-
-# Claude Code (project skill)
-mkdir -p .claude/skills
-ln -sfn "$PWD/skills/strict-git-repo" .claude/skills/strict-git-repo
+npx skills add carleft/strict-git-repo
 ```
+
+The skill lives in [`skills/strict-git-repo/SKILL.md`](skills/strict-git-repo/SKILL.md). It tells the agent to run `doctor` first, work on short branches, follow Conventional Commits, leave version fields and tags alone, and let you handle releases.
 
 <a id="scope"></a>
 > [!NOTE]
-> ## Honest scope
-> - **Workflow guardrails, not an OS sandbox:** someone with shell access can edit Git config to disable hooks. This protects an honest solo workflow against agent drift and shortcuts, not a hostile administrator.
-> - **GitHub Free private repos:** server-side Rulesets are unavailable there; local and agent hooks are the active layer, and `doctor` reports this transparently.
-> - **Tracked version formats:** `json`, `toml` (`pyproject.toml` / `Cargo.toml`), and `plain` (`VERSION`, `skills/*/VERSION`).
-> - **Requirements & safety:** Node 18+ and Git (`gh` is optional for remote checks in `doctor`). `release` never pushes — review the commit and tag, then push yourself.
+> ## Scope and limits
+> - Anyone with shell access can edit Git config to turn off hooks. This catches accidental drift and shortcuts in a solo workflow; it is not an OS sandbox.
+> - GitHub Free private repos have no server-side Rulesets. Local and agent hooks do the work there, and `doctor` says so directly.
+> - Version tracking covers `json`, `toml` (`pyproject.toml` / `Cargo.toml`), and `plain` (`VERSION`, `skills/*/VERSION`).
+> - Requires Node 18+ and Git (`gh` is optional for the remote section of `doctor`). `release` never pushes; inspect the commit and tag, then push when ready.
 
 ## License
 
