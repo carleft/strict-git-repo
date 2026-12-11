@@ -33,14 +33,14 @@ init writes a small solo workflow and sets git config core.hooksPath .githooks:
   .githooks/pre-commit
   .githooks/commit-msg
   .githooks/pre-push
-  .githooks/strict-git-repo-agent-guard   unless --agent none
-  .claude/settings.json                   merged; unless --agent none
-  .github/workflows/git-guard.yml         only with --ci
+  .githooks/strict-git-repo-agent-guard   only with --claude-hooks
+  .claude/settings.json                   merged; only with --claude-hooks
+  .github/workflows/git-guard.yml         only with --github-ci
 
 init options:
   --branch <name>         main branch (default: remote default, main, or master)
-  --agent <claude|none>   agent command guard (default: claude)
-  --ci                    add a pull_request workflow that runs check
+  --claude-hooks          add Claude Code PreToolUse Bash hooks (.claude/settings.json)
+  --github-ci             add a GitHub Actions pull_request workflow (.github/workflows/git-guard.yml)
   --dry-run               show the plan without writing
   --force                 replace a differing unmanaged hook or workflow
   --quick, --yes          apply detected defaults without prompts
@@ -102,8 +102,8 @@ function printPlan(plan) {
   section("Init");
   kv("target", plan.target);
   kv("branch", plan.branch);
-  kv("agent", plan.agent);
-  kv("ci", plan.ci ? "on" : "off");
+  kv("claude hooks", plan.claudeHooks ? "on" : "off");
+  kv("github ci", plan.githubCi ? "on" : "off");
   blank();
   for (const action of plan.actions) {
     const paint = STATUS_STYLE[action.status] || ((text) => text);
@@ -120,10 +120,8 @@ function parseInitArgs(start) {
     else if (arg === "--branch") {
       options.branch = valueAfter(arg, index);
       index += 1;
-    } else if (arg === "--agent") {
-      options.agent = valueAfter(arg, index);
-      index += 1;
-    } else if (arg === "--ci") options.ci = true;
+    } else if (arg === "--claude-hooks") options.claudeHooks = true;
+    else if (arg === "--github-ci") options.githubCi = true;
     else if (arg === "--force") options.force = true;
     else if (arg === "--dry-run") options.dryRun = true;
     else if (arg === "-h" || arg === "--help") {
@@ -148,8 +146,8 @@ async function commandInit() {
   const plan = planInit({
     target: defaults.target,
     branch: options.branch ?? defaults.branch,
-    agent: options.agent ?? "claude",
-    ci: options.ci === true,
+    claudeHooks: options.claudeHooks === true,
+    githubCi: options.githubCi === true,
     force: options.force === true,
   });
   printPlan(plan);
@@ -172,8 +170,8 @@ async function commandInit() {
   const result = init({
     target: defaults.target,
     branch: plan.branch,
-    agent: plan.agent,
-    ci: plan.ci,
+    claudeHooks: plan.claudeHooks,
+    githubCi: plan.githubCi,
     force: options.force === true,
   });
   blank();

@@ -201,14 +201,11 @@ function validateBranch(target, branch) {
 export function planInit({
   target,
   branch,
-  agent = "claude",
-  ci = false,
+  claudeHooks = false,
+  githubCi = false,
   force = false,
 } = {}) {
   if (!target) throw new Error("init target is required");
-  if (agent !== "claude" && agent !== "none") {
-    throw new Error(`unknown agent "${agent}"; expected claude or none`);
-  }
   const pre = preflight(target);
   if (pre.problems.length) {
     throw new Error(pre.problems.map((problem) => problem.message).join("; "));
@@ -225,7 +222,7 @@ export function planInit({
       { force: replace, mode: HOOK_MODE, managed: isManagedHook },
     )),
   ];
-  if (agent !== "none") {
+  if (claudeHooks === true) {
     actions.push(planTextFile(
       pre.target,
       ".githooks/strict-git-repo-agent-guard",
@@ -234,7 +231,7 @@ export function planInit({
     ));
     actions.push(planSettings(pre.target));
   }
-  if (ci === true) {
+  if (githubCi === true) {
     actions.push(planTextFile(
       pre.target,
       ".github/workflows/git-guard.yml",
@@ -246,8 +243,8 @@ export function planInit({
   return {
     target: pre.target,
     branch: resolvedBranch,
-    agent,
-    ci: ci === true,
+    claudeHooks: claudeHooks === true,
+    githubCi: githubCi === true,
     actions,
     conflicts: actions.filter((action) => action.status === "conflict").map((action) => action.path),
     repo: pre.repo,

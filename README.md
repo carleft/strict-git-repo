@@ -63,8 +63,8 @@ npx strict-git-repo init
 | --- | --- |
 | `AGENTS.md` | Adds one managed Git workflow block while keeping your own content. |
 | `.githooks/pre-commit`, `commit-msg`, `pre-push` | Thin shims that call the CLI, plus `git config core.hooksPath .githooks`. |
-| `.githooks/strict-git-repo-agent-guard`, `.claude/settings.json` | Merges a `PreToolUse` Bash hook to stop hook bypasses and direct pushes to `main`. Skip with `--agent none`. |
-| `.github/workflows/git-guard.yml` | Optional PR check workflow, added only when you pass `--ci`. |
+| `.githooks/strict-git-repo-agent-guard`, `.claude/settings.json` | Optional Claude Code `PreToolUse` Bash hooks to stop hook bypasses and direct pushes to `main`. Added only with `--claude-hooks`. |
+| `.github/workflows/git-guard.yml` | Optional GitHub Actions PR check workflow, added only when you pass `--github-ci`. |
 
 Commit these files on a branch and merge them back. Pass `--force` to replace an existing unmanaged hook or workflow.
 
@@ -76,7 +76,7 @@ Commit these files on a branch and merge them back. Pass `--force` to replace an
 | Command | What it does | Common flags |
 | --- | --- | --- |
 | `doctor [dir]` | Read-only check of Git history, local/agent hooks, and remote protection | `--commits N`, `--since <ref>`, `--branch`, `--json`, `--offline`, `--strict` |
-| `init [dir]` | Write the local workflow files and run `doctor` | `--branch`, `--agent claude\|none`, `--ci`, `--dry-run`, `--force`, `--yes` |
+| `init [dir]` | Write the local workflow files and run `doctor` | `--branch`, `--claude-hooks`, `--github-ci`, `--dry-run`, `--force`, `--yes` |
 | `release [bump]` | Bump version fields, update `CHANGELOG.md`, commit and tag `vX.Y.Z` (never pushes) | `patch\|minor\|major\|x.y.z`, `--dry-run`, `--no-changelog`, `--no-tag` |
 | `check` | Check commits, PR titles, version diffs, and tags before opening a PR | `--base <ref>`, `--range <a..b>`, `--pr-title`, `--tag`, `--json` |
 

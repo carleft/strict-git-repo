@@ -40,14 +40,16 @@ npx strict-git-repo init
 ```
 
 `init` writes a managed `AGENTS.md` block, `.githooks/pre-commit`,
-`commit-msg`, `pre-push`, the agent tool guard, and a merged
-`.claude/settings.json`. It sets `core.hooksPath` to `.githooks`. With `--ci`
-it also writes `.github/workflows/git-guard.yml`.
+`commit-msg`, and `pre-push`, and sets `core.hooksPath` to `.githooks`. Pass
+`--claude-hooks` to also add Claude Code `PreToolUse` Bash hooks
+(`.githooks/strict-git-repo-agent-guard` and a merged `.claude/settings.json`).
+Pass `--github-ci` to also add `.github/workflows/git-guard.yml`.
 
-Preview with `--dry-run`. Use `--agent none` to skip the Claude Code hook,
-`--branch <name>` to choose the main branch, and `--force` only to replace a
-differing unmanaged hook or workflow. Then commit the scaffold on a short-lived branch and
-merge it back; do not commit directly on `main`.
+Preview with `--dry-run`. Use `--claude-hooks` if you use Claude Code,
+`--github-ci` for GitHub Actions PR checks, `--branch <name>` to choose the
+main branch, and `--force` only to replace a differing unmanaged hook or
+workflow. Then commit the scaffold on a short-lived branch and merge it back;
+do not commit directly on `main`.
 
 ## 3. Follow the four rules
 
