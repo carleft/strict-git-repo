@@ -2,6 +2,17 @@
 
 <!-- releases -->
 
+## v0.4.1 (2026-12-11)
+
+### Features
+
+- **doctor**: add --since baseline and downgrade older pre-release issues (`e5810e9`)
+
+### Other
+
+- document doctor --since baseline flag (`d5e337b`)
+- **doctor**: cover --since baseline and legacy history handling (`b23acca`)
+
 ## v0.4.0 (2026-12-11)
 
 ### Breaking Changes
