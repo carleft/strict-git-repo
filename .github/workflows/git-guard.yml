@@ -1,0 +1,24 @@
+name: git-guard
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  git-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check git policy
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node skills/strict-git-repo/bin/strict-git-repo.mjs check --base "origin/$BASE_REF" --pr-title "$PR_TITLE"

@@ -1,7 +1,0 @@
-# Managed by strict-git-repo. Keep these entries; doctor verifies them.
-# strict-git-repo:begin
-/.github/workflows/guard.yml @carleft
-/.github/CODEOWNERS @carleft
-/AGENTS.md @carleft
-# strict-git-repo:end
-
