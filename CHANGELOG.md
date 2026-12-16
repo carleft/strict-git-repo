@@ -2,6 +2,16 @@
 
 <!-- releases -->
 
+## v0.4.3 (2026-12-16)
+
+### Features
+
+- **init**: initialize git repository when target is not a repo (`71852ae`)
+
+### Fixes
+
+- **init**: use locale-independent git init and drive execution from plan (`382d4d2`)
+
 ## v0.4.2 (2026-12-11)
 
 ### Features
