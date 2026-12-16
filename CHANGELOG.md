@@ -2,6 +2,12 @@
 
 <!-- releases -->
 
+## v0.4.4 (2026-12-16)
+
+### Fixes
+
+- **guard**: allow initial version file introduction (`240a1c3`)
+
 ## v0.4.3 (2026-12-16)
 
 ### Features
