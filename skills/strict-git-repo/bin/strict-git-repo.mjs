@@ -28,7 +28,9 @@ doctor options:
   --offline               skip GitHub checks
   --strict                exit 1 when a check fails
 
-init writes a small solo workflow and sets git config core.hooksPath .githooks:
+init writes a small solo workflow and sets git config core.hooksPath .githooks.
+If the target directory does not exist or is not a Git repository yet, init
+creates the directory and runs git init -b <branch>:
   AGENTS.md                          one managed block; other content stays
   .githooks/pre-commit
   .githooks/commit-msg
@@ -94,6 +96,7 @@ function valueAfter(flag, index) {
 }
 
 function actionLabel(action) {
+  if (action.type === "git-init") return `git init -b ${action.branch}`;
   if (action.type === "config") return `git config ${action.key} ${action.value}`;
   return action.path;
 }
@@ -161,7 +164,10 @@ async function commandInit() {
   }
   if (isInteractive() && !options.quick) {
     blank();
-    const write = await confirm({ message: "Write these files?", initial: true });
+    const message = plan.repo?.isRepository
+      ? "Write these files?"
+      : "Initialize Git repository and write these files?";
+    const write = await confirm({ message, initial: true });
     if (!write) {
       console.log("cancelled; nothing was written");
       return 0;
@@ -175,7 +181,11 @@ async function commandInit() {
     force: options.force === true,
   });
   blank();
-  success(result.hooksPathConfigured ? "hooks path set to .githooks" : "files written");
+  if (result.gitInitialized) {
+    success(`initialized Git repository (${result.branch}) and set hooks path to .githooks`);
+  } else {
+    success(result.hooksPathConfigured ? "hooks path set to .githooks" : "files written");
+  }
   blank();
   const doctor = runDoctor({ cwd: result.target, offline: true });
   return doctor.exitCode;

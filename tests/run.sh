@@ -996,6 +996,76 @@ contains "invalid settings are named" "invalid .claude/settings.json" "$out"
 if cmp -s "$bad_json/.claude/settings.json" "$WORK/bad-settings.before"; then ok "invalid settings are not clobbered"; else bad "invalid settings were rewritten"; fi
 if [[ -e "$bad_json/AGENTS.md" ]]; then bad "failed settings init wrote AGENTS.md"; else ok "failed settings init writes nothing"; fi
 
+fresh_cwd="$WORK/init-fresh-cwd"
+mkdir -p "$fresh_cwd"
+run_cli "$fresh_cwd" init --yes --dry-run
+check_rc "fresh cwd init --dry-run exits 0" 0 "$rc"
+contains "fresh cwd dry-run plans git init" "git init -b main" "$out"
+if [[ -e "$fresh_cwd/.git" || -e "$fresh_cwd/AGENTS.md" ]]; then
+  bad "fresh cwd dry-run wrote files"
+else
+  ok "fresh cwd dry-run leaves directory untouched"
+fi
+run_cli "$fresh_cwd" init --yes
+check_rc "fresh cwd init --yes exits 0" 0 "$rc"
+contains "fresh cwd init reports git init and hooks path" "initialized Git repository (main) and set hooks path to .githooks" "$out"
+check "fresh cwd branch is main" "$(git -C "$fresh_cwd" symbolic-ref --short HEAD)" "main"
+check "fresh cwd hooksPath is .githooks" "$(git -C "$fresh_cwd" config --local --get core.hooksPath)" ".githooks"
+doctor_json "$fresh_cwd" --offline
+check_id "fresh cwd init satisfies agent instructions" agentInstructions PASS
+check_id "fresh cwd init satisfies local hooks" localHooks PASS
+check "fresh cwd doctor next step is clear" "$(json_path "$WORK/doctor.json" nextStep)" "none."
+git -C "$fresh_cwd" add AGENTS.md .githooks
+run_in "$fresh_cwd" git commit -m "chore: initialize repository"
+check_rc "fresh cwd initial commit succeeds" 0 "$rc"
+printf 'extra\n' > "$fresh_cwd/notes.txt"
+git -C "$fresh_cwd" add notes.txt
+run_in "$fresh_cwd" git commit -m "feat: direct commit after bootstrap"
+check_rc "fresh cwd blocks direct commit on main after bootstrap" 1 "$rc"
+contains "fresh cwd direct commit names main" "do not commit directly on 'main'" "$out"
+
+run_cli "$WORK" init "fresh-rel/nested-app" --yes --branch master
+check_rc "relative path init creates dir and git repo" 0 "$rc"
+rel_dir="$WORK/fresh-rel/nested-app"
+check "relative path init branch is master" "$(git -C "$rel_dir" symbolic-ref --short HEAD)" "master"
+check "relative path init hooksPath is .githooks" "$(git -C "$rel_dir" config --local --get core.hooksPath)" ".githooks"
+contains "relative path init AGENTS names master" "Never commit directly on \`master\`" "$(cat "$rel_dir/AGENTS.md")"
+doctor_json "$rel_dir" --offline --branch master
+check_id "relative path init satisfies local hooks" localHooks PASS
+
+abs_dir="$WORK/fresh-abs-dir"
+run_cli "$WORK" init "$abs_dir" --yes --dry-run
+check_rc "absolute path dry-run exits 0" 0 "$rc"
+contains "absolute path dry-run plans git init" "git init -b main" "$out"
+if [[ -e "$abs_dir" ]]; then bad "absolute path dry-run created target directory"; else ok "absolute path dry-run does not create directory"; fi
+run_cli "$WORK" init "$abs_dir" --yes
+check_rc "absolute path init exits 0" 0 "$rc"
+check "absolute path init branch is main" "$(git -C "$abs_dir" symbolic-ref --short HEAD)" "main"
+check "absolute path init hooksPath is .githooks" "$(git -C "$abs_dir" config --local --get core.hooksPath)" ".githooks"
+
+run_cli "$WORK" init "$init_dir/sub/nested-new" --yes
+check_rc "nested non-existent path inside git repo fails" 1 "$rc"
+contains "nested non-existent path names parent repo" "directory is inside another Git repository" "$out"
+if [[ -e "$init_dir/sub" ]]; then bad "refused nested init created subdirectory"; else ok "refused nested init creates nothing"; fi
+
+non_git_conflict="$WORK/init-nongit-conflict"
+mkdir -p "$non_git_conflict/.githooks"
+printf 'echo custom\n' > "$non_git_conflict/.githooks/pre-commit"
+run_cli "$non_git_conflict" init --yes
+check_rc "non-git conflict refuses init" 1 "$rc"
+contains "non-git conflict asks for --force" "--force" "$out"
+if [[ -e "$non_git_conflict/.git" || -e "$non_git_conflict/AGENTS.md" ]]; then
+  bad "non-git conflict initialized repo or wrote files"
+else
+  ok "non-git conflict leaves directory untouched"
+fi
+
+file_parent="$WORK/init-file-parent"
+printf 'not a dir\n' > "$file_parent"
+run_cli "$WORK" init "$file_parent/child" --yes
+check_rc "file ancestor refuses init" 1 "$rc"
+contains "file ancestor error is clear" "parent path is not a directory" "$out"
+
 # ---------------------------------------------------------------- self-hosted hook shims
 self_host_dir="$WORK/self-host"
 self_host_tools="$WORK/self-host-tools"
