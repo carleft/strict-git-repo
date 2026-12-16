@@ -220,12 +220,6 @@ function planHooksPath(target, repo) {
 }
 
 function initGitRepository(target, branch) {
-  const result = git(target, ["init", "-q", "-b", branch], { allowFail: true });
-  if (result.status === 0) return;
-  const detail = (result.stderr || result.stdout || "").trim();
-  if (!/unknown switch|usage: git init/i.test(detail)) {
-    throw new Error(`git init -q -b ${branch} failed${detail ? `: ${detail}` : ""}`);
-  }
   git(target, ["init", "-q"]);
   git(target, ["symbolic-ref", "HEAD", `refs/heads/${branch}`]);
 }
@@ -336,9 +330,10 @@ export function init(options = {}) {
     };
   }
   mkdirSync(plan.target, { recursive: true });
+  const gitInitAction = plan.actions.find((action) => action.type === "git-init");
   let gitInitialized = false;
-  if (!plan.repo?.isRepository) {
-    initGitRepository(plan.target, plan.branch);
+  if (gitInitAction) {
+    initGitRepository(plan.target, gitInitAction.branch);
     gitInitialized = true;
   }
   for (const action of plan.actions) applyAction(plan, action);

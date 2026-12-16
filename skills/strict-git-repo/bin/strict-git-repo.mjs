@@ -181,11 +181,11 @@ async function commandInit() {
     force: options.force === true,
   });
   blank();
-  if (result.gitInitialized) {
-    success(`initialized Git repository (${result.branch}) and set hooks path to .githooks`);
-  } else {
-    success(result.hooksPathConfigured ? "hooks path set to .githooks" : "files written");
-  }
+  success(
+    result.gitInitialized
+      ? `initialized Git repository (${result.branch}) and set hooks path to .githooks`
+      : "hooks path set to .githooks",
+  );
   blank();
   const doctor = runDoctor({ cwd: result.target, offline: true });
   return doctor.exitCode;

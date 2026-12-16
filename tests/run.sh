@@ -1042,6 +1042,13 @@ run_cli "$WORK" init "$abs_dir" --yes
 check_rc "absolute path init exits 0" 0 "$rc"
 check "absolute path init branch is main" "$(git -C "$abs_dir" symbolic-ref --short HEAD)" "main"
 check "absolute path init hooksPath is .githooks" "$(git -C "$abs_dir" config --local --get core.hooksPath)" ".githooks"
+run_cli "$WORK" init "$abs_dir" --yes
+check_rc "second init on freshly created repo exits 0" 0 "$rc"
+not_contains "second init does not re-run git init" "git init -b" "$out"
+not_contains "second init does not report new repo" "initialized Git repository" "$out"
+contains "second init keeps hooks path message" "hooks path set to .githooks" "$out"
+contains "second init marks AGENTS unchanged" "unchanged AGENTS.md" "$out"
+contains "second init marks hooksPath unchanged" "unchanged git config core.hooksPath .githooks" "$out"
 
 run_cli "$WORK" init "$init_dir/sub/nested-new" --yes
 check_rc "nested non-existent path inside git repo fails" 1 "$rc"
@@ -1059,6 +1066,12 @@ if [[ -e "$non_git_conflict/.git" || -e "$non_git_conflict/AGENTS.md" ]]; then
 else
   ok "non-git conflict leaves directory untouched"
 fi
+run_cli "$non_git_conflict" init --yes --force
+check_rc "non-git conflict with --force initializes repo" 0 "$rc"
+contains "non-git conflict --force reports git init" "initialized Git repository (main) and set hooks path to .githooks" "$out"
+check "non-git conflict --force branch is main" "$(git -C "$non_git_conflict" symbolic-ref --short HEAD)" "main"
+check "non-git conflict --force hooksPath is .githooks" "$(git -C "$non_git_conflict" config --local --get core.hooksPath)" ".githooks"
+contains "non-git conflict --force replaces unmanaged hook" "# Managed by strict-git-repo" "$(cat "$non_git_conflict/.githooks/pre-commit")"
 
 file_parent="$WORK/init-file-parent"
 printf 'not a dir\n' > "$file_parent"
