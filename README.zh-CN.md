@@ -44,7 +44,11 @@ npx strict-git-repo doctor
 ## 快速接入
 
 ```bash
+# 已有仓库或当前目录（非 Git 目录会自动执行 git init）
 npx strict-git-repo init
+
+# 也可以传入相对或绝对路径，自动新建目录并初始化为 Git 仓库
+npx strict-git-repo init ./my-app
 ```
 
 ![个人 AI Git 工作流：三层检查与自动发版](docs/assets/workflow-guardrails.svg)
@@ -76,7 +80,7 @@ npx strict-git-repo init
 | 命令 | 作用 | 常用参数 |
 | --- | --- | --- |
 | `doctor [dir]` | 只读检查 Git 历史、本地/Agent 拦截与远端保护 | `--commits N`、`--since <ref>`、`--branch`、`--json`、`--offline`、`--strict` |
-| `init [dir]` | 安装本地工作流配置并跑一次 `doctor` | `--branch`、`--claude-hooks`、`--github-ci`、`--dry-run`、`--force`、`--yes` |
+| `init [dir]` | 非 Git 目录自动建目录并 `git init`，安装工作流配置并跑一次 `doctor` | `--branch`、`--claude-hooks`、`--github-ci`、`--dry-run`、`--force`、`--yes` |
 | `release [bump]` | 同步更新版本号、写入 `CHANGELOG.md`、提交并打 `vX.Y.Z` 标签（不自动推送） | `patch\|minor\|major\|x.y.z`、`--dry-run`、`--no-changelog`、`--no-tag` |
 | `check` | 开 PR 前检查提交记录、PR 标题、版本改动和标签 | `--base <ref>`、`--range <a..b>`、`--pr-title`、`--tag`、`--json` |
 

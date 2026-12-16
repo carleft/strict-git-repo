@@ -36,14 +36,17 @@ Exit code is 0 unless `--strict` is passed and a check fails.
 ## 2. Install the workflow with `init`
 
 ```bash
-npx strict-git-repo init
+npx strict-git-repo init [dir]
 ```
 
 `init` writes a managed `AGENTS.md` block, `.githooks/pre-commit`,
-`commit-msg`, and `pre-push`, and sets `core.hooksPath` to `.githooks`. Pass
-`--claude-hooks` to also add Claude Code `PreToolUse` Bash hooks
-(`.githooks/strict-git-repo-agent-guard` and a merged `.claude/settings.json`).
-Pass `--github-ci` to also add `.github/workflows/git-guard.yml`.
+`commit-msg`, and `pre-push`, and sets `core.hooksPath` to `.githooks`. If the
+target directory (current directory when omitted, or a relative/absolute `dir`)
+does not exist or is not a Git repository yet, `init` creates it and runs
+`git init -b <branch>` first. Pass `--claude-hooks` to also add Claude Code
+`PreToolUse` Bash hooks (`.githooks/strict-git-repo-agent-guard` and a merged
+`.claude/settings.json`). Pass `--github-ci` to also add
+`.github/workflows/git-guard.yml`.
 
 Preview with `--dry-run`. Use `--claude-hooks` if you use Claude Code,
 `--github-ci` for GitHub Actions PR checks, `--branch <name>` to choose the

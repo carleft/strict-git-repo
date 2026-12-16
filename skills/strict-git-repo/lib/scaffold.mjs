@@ -43,6 +43,24 @@ function git(target, args, { allowFail = false } = {}) {
   return result;
 }
 
+function isDirectoryPath(target) {
+  try {
+    return statSync(target).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function findExistingAncestor(target) {
+  let current = target;
+  while (!pathExists(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+  return current;
+}
+
 function inspectRepository(target) {
   const state = {
     isRepository: false,
@@ -51,7 +69,20 @@ function inspectRepository(target) {
     branches: [],
     remoteDefaultBranch: null,
   };
-  if (!pathExists(target) || !statSync(target).isDirectory()) return state;
+  if (!pathExists(target)) {
+    const ancestor = findExistingAncestor(target);
+    if (!ancestor) return state;
+    if (!isDirectoryPath(ancestor)) {
+      throw new Error(`parent path is not a directory: ${ancestor}`);
+    }
+    const top = git(ancestor, ["rev-parse", "--show-toplevel"], { allowFail: true });
+    if (top.status === 0) {
+      const root = realpathSync(path.resolve(top.stdout.trim()));
+      throw new Error(`directory is inside another Git repository: ${root}`);
+    }
+    return state;
+  }
+  if (!isDirectoryPath(target)) return state;
   const top = git(target, ["rev-parse", "--show-toplevel"], { allowFail: true });
   if (top.status !== 0) return state;
   const root = realpathSync(path.resolve(top.stdout.trim()));
@@ -72,7 +103,7 @@ function inspectRepository(target) {
 export function preflight(targetArg) {
   const target = path.resolve(process.cwd(), targetArg);
   const problems = [];
-  if (pathExists(target) && !statSync(target).isDirectory()) {
+  if (pathExists(target) && !isDirectoryPath(target)) {
     return { target, repo: null, problems: [{ message: `target is not a directory: ${target}` }] };
   }
   let repo;
@@ -182,17 +213,22 @@ function planSettings(target) {
 
 function planHooksPath(target, repo) {
   const action = { type: "config", key: "core.hooksPath", value: ".githooks", path: "core.hooksPath" };
-  if (!repo?.isRepository) return { ...action, status: "skipped" };
+  if (!repo?.isRepository) return { ...action, status: "new" };
   const current = git(target, ["config", "--local", "--get", "core.hooksPath"], { allowFail: true });
   const value = current.status === 0 ? current.stdout.trim() : "";
   return { ...action, status: value === ".githooks" ? "unchanged" : "update" };
+}
+
+function initGitRepository(target, branch) {
+  git(target, ["init", "-q"]);
+  git(target, ["symbolic-ref", "HEAD", `refs/heads/${branch}`]);
 }
 
 function validateBranch(target, branch) {
   if (typeof branch !== "string" || branch.length === 0 || branch.startsWith("-")) {
     throw new Error(`invalid main branch name: ${branch || "(empty)"}`);
   }
-  const cwd = pathExists(target) && statSync(target).isDirectory() ? target : process.cwd();
+  const cwd = pathExists(target) && isDirectoryPath(target) ? target : process.cwd();
   if (git(cwd, ["check-ref-format", "--branch", branch], { allowFail: true }).status !== 0) {
     throw new Error(`invalid main branch name: ${branch}`);
   }
@@ -213,7 +249,16 @@ export function planInit({
   const resolvedBranch = branch ?? chooseMainBranch(pre.repo);
   validateBranch(pre.target, resolvedBranch);
   const replace = force === true;
-  const actions = [
+  const actions = [];
+  if (!pre.repo?.isRepository) {
+    actions.push({
+      type: "git-init",
+      branch: resolvedBranch,
+      path: ".git",
+      status: "new",
+    });
+  }
+  actions.push(
     planAgents(pre.target, resolvedBranch, replace),
     ...GIT_HOOKS.map((name) => planTextFile(
       pre.target,
@@ -221,7 +266,7 @@ export function planInit({
       renderHookShim(name),
       { force: replace, mode: HOOK_MODE, managed: isManagedHook },
     )),
-  ];
+  );
   if (claudeHooks === true) {
     actions.push(planTextFile(
       pre.target,
@@ -252,7 +297,7 @@ export function planInit({
 }
 
 function applyAction(plan, action) {
-  if (action.type === "config" || action.status === "unchanged" || action.status === "conflict") {
+  if (action.type === "git-init" || action.type === "config" || action.status === "unchanged" || action.status === "conflict") {
     if (action.mode && action.status === "unchanged") {
       chmodSync(path.join(plan.target, action.path), action.mode);
     }
@@ -279,22 +324,26 @@ export function init(options = {}) {
       target: plan.target,
       branch: plan.branch,
       actions: plan.actions,
+      gitInitialized: false,
       hooksPathConfigured: false,
       conflicts: plan.conflicts,
     };
   }
   mkdirSync(plan.target, { recursive: true });
-  for (const action of plan.actions) applyAction(plan, action);
-  let hooksPathConfigured = false;
-  if (plan.repo?.isRepository) {
-    git(plan.target, ["config", "core.hooksPath", ".githooks"]);
-    hooksPathConfigured = true;
+  const gitInitAction = plan.actions.find((action) => action.type === "git-init");
+  let gitInitialized = false;
+  if (gitInitAction) {
+    initGitRepository(plan.target, gitInitAction.branch);
+    gitInitialized = true;
   }
+  for (const action of plan.actions) applyAction(plan, action);
+  git(plan.target, ["config", "core.hooksPath", ".githooks"]);
   return {
     target: plan.target,
     branch: plan.branch,
     actions: plan.actions,
-    hooksPathConfigured,
+    gitInitialized,
+    hooksPathConfigured: true,
     conflicts: plan.conflicts,
   };
 }
