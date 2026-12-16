@@ -1204,6 +1204,172 @@ run_in "$ver_dir" git commit -m "chore: bump left-pad"
 check_rc "dependency-only package.json edit passes" 0 "$rc"
 check "dependency edit keeps the package version" "$(node -p 'require(process.argv[1]).version' "$ver_dir/package.json")" 1.0.0
 
+init_ver_dir="$WORK/hook-initial-version"
+mkdir -p "$init_ver_dir"
+run_cli "$init_ver_dir" init --yes
+check_rc "initial-version repo init exits 0" 0 "$rc"
+git -C "$init_ver_dir" add AGENTS.md .githooks
+run_in "$init_ver_dir" git commit -m "chore: initialize repository"
+check_rc "initial-version root commit without version files succeeds" 0 "$rc"
+git -C "$init_ver_dir" switch -q -c feat/prompt-proxy
+
+cat > "$init_ver_dir/Cargo.toml" <<'EOF'
+[package]
+name = "x"
+version = "not-semver"
+edition = "2021"
+EOF
+git -C "$init_ver_dir" add Cargo.toml
+before="$(git -C "$init_ver_dir" rev-parse HEAD)"
+run_in "$init_ver_dir" git commit -m "feat: add broken cargo"
+check_rc "initial invalid Cargo.toml version is blocked" 1 "$rc"
+contains "initial invalid Cargo.toml names semver error" "not MAJOR.MINOR.PATCH" "$out"
+check "blocked invalid Cargo.toml does not land" "$(git -C "$init_ver_dir" rev-parse HEAD)" "$before"
+
+cat > "$init_ver_dir/Cargo.toml" <<'EOF'
+[package]
+name = "x"
+version = "0.1.0"
+edition = "2021"
+EOF
+write_package "$init_ver_dir" 0.2.0
+git -C "$init_ver_dir" add Cargo.toml package.json
+run_in "$init_ver_dir" git commit -m "feat: add disagreeing manifests"
+check_rc "initial disagreeing manifests are blocked" 1 "$rc"
+contains "initial disagreeing manifests report disagreement" "version fields disagree" "$out"
+check "blocked disagreeing manifests do not land" "$(git -C "$init_ver_dir" rev-parse HEAD)" "$before"
+git -C "$init_ver_dir" reset -q HEAD -- package.json
+rm -f "$init_ver_dir/package.json"
+
+run_in "$init_ver_dir" env STRICT_GIT_REPO_RELEASE=1 git commit -m "chore(release): v0.1.0"
+check_rc "release commit adding Cargo.toml stays blocked" 1 "$rc"
+contains "release commit adding Cargo.toml explains existing-only rule" "only change an existing version field" "$out"
+check "blocked release add does not land" "$(git -C "$init_ver_dir" rev-parse HEAD)" "$before"
+
+run_in "$init_ver_dir" git commit -m "feat: add x"
+check_rc "initial Cargo.toml introduction on feature branch succeeds" 0 "$rc"
+check "initial Cargo.toml commit landed" "$(git -C "$init_ver_dir" log -1 --format=%s)" "feat: add x"
+run_cli "$init_ver_dir" check --base main --pr-title "feat: add x"
+check_rc "check accepts initial Cargo.toml introduction PR" 0 "$rc"
+
+write_package "$init_ver_dir" 0.1.0
+git -C "$init_ver_dir" add package.json
+run_in "$init_ver_dir" git commit -m "feat: add matching package.json"
+check_rc "adding matching package.json after initial version succeeds" 0 "$rc"
+
+cat > "$init_ver_dir/pyproject.toml" <<'EOF'
+[project]
+name = "x"
+version = "0.2.0"
+EOF
+git -C "$init_ver_dir" add pyproject.toml
+before="$(git -C "$init_ver_dir" rev-parse HEAD)"
+run_in "$init_ver_dir" git commit -m "feat: add mismatched pyproject.toml"
+check_rc "adding mismatched pyproject.toml after version exists is blocked" 1 "$rc"
+contains "mismatched pyproject.toml is called a hand edit" "outside a release commit" "$out"
+check "blocked mismatched pyproject.toml does not land" "$(git -C "$init_ver_dir" rev-parse HEAD)" "$before"
+git -C "$init_ver_dir" reset -q HEAD -- pyproject.toml
+rm -f "$init_ver_dir/pyproject.toml"
+
+bump_version_file "$init_ver_dir/Cargo.toml" 0.1.1
+git -C "$init_ver_dir" add Cargo.toml
+run_in "$init_ver_dir" git commit -m "feat: bump cargo manually"
+check_rc "hand-editing Cargo.toml after initial introduction is blocked" 1 "$rc"
+contains "hand-edited Cargo.toml is called a hand edit" "outside a release commit" "$out"
+git -C "$init_ver_dir" checkout -q HEAD -- Cargo.toml
+
+git -C "$init_ver_dir" rm -q Cargo.toml
+run_in "$init_ver_dir" git commit -m "chore: remove cargo"
+check_rc "deleting Cargo.toml outside a release commit is blocked" 1 "$rc"
+contains "deleted Cargo.toml is named" "deletes Cargo.toml outside a release commit" "$out"
+git -C "$init_ver_dir" reset -q HEAD -- Cargo.toml
+git -C "$init_ver_dir" checkout -q HEAD -- Cargo.toml
+
+run_cli "$init_ver_dir" check --base main --pr-title "feat: add x"
+check_rc "check accepts branch with initial Cargo.toml and matching package.json" 0 "$rc"
+
+git -C "$init_ver_dir" switch -q main
+run_in "$init_ver_dir" git merge --no-ff feat/prompt-proxy -m "Merge branch 'feat/prompt-proxy'"
+check_rc "merging initial-version branch into main succeeds" 0 "$rc"
+doctor_json "$init_ver_dir" --offline --strict
+check_rc "doctor --strict passes after initial Cargo.toml merge" 0 "$rc"
+check_id "doctor version hygiene passes after initial Cargo.toml merge" versionHygiene PASS
+
+run_cli "$init_ver_dir" release patch
+check_rc "release patch after initial Cargo.toml introduction succeeds" 0 "$rc"
+check "release patch bumped Cargo.toml to 0.1.1" "$(grep -E '^version = ' "$init_ver_dir/Cargo.toml")" 'version = "0.1.1"'
+check "release patch bumped package.json to 0.1.1" "$(node -p 'require(process.argv[1]).version' "$init_ver_dir/package.json")" 0.1.1
+run_cli "$init_ver_dir" check --tag v0.1.1
+check_rc "check --tag accepts release after initial Cargo.toml" 0 "$rc"
+doctor_json "$init_ver_dir" --offline --strict
+check_rc "doctor --strict passes after release" 0 "$rc"
+check_id "doctor version hygiene passes after release" versionHygiene PASS
+check_id "doctor release tags pass after release" releaseTags PASS
+
+cat > "$init_ver_dir/pyproject.toml" <<'EOF'
+[project]
+name = "x"
+version = "0.1.2"
+EOF
+bump_version_file "$init_ver_dir/Cargo.toml" 0.1.2
+bump_version_file "$init_ver_dir/package.json" 0.1.2
+git -C "$init_ver_dir" add Cargo.toml package.json pyproject.toml
+before="$(git -C "$init_ver_dir" rev-parse HEAD)"
+run_in "$init_ver_dir" env STRICT_GIT_REPO_RELEASE=1 git commit -m "chore(release): v0.1.2"
+check_rc "release commit adding pyproject.toml when version exists is blocked" 1 "$rc"
+contains "release commit adding pyproject.toml explains existing-only rule" "only change an existing version field" "$out"
+check "blocked release commit adding pyproject.toml does not land" "$(git -C "$init_ver_dir" rev-parse HEAD)" "$before"
+git -C "$init_ver_dir" reset -q --hard HEAD
+rm -f "$init_ver_dir/pyproject.toml"
+
+bump_version_file "$init_ver_dir/Cargo.toml" 0.1.0
+bump_version_file "$init_ver_dir/package.json" 0.1.0
+git -C "$init_ver_dir" add Cargo.toml package.json
+run_in "$init_ver_dir" env STRICT_GIT_REPO_RELEASE=1 git commit -m "chore(release): v0.1.0"
+check_rc "release commit regressing version stays blocked" 1 "$rc"
+contains "regressing release commit explains increase rule" "must increase" "$out"
+git -C "$init_ver_dir" reset -q --hard HEAD
+
+init_pkg_dir="$WORK/hook-initial-pkg"
+mkdir -p "$init_pkg_dir"
+run_cli "$init_pkg_dir" init --yes
+git -C "$init_pkg_dir" add AGENTS.md .githooks
+run_in "$init_pkg_dir" git commit -m "chore: initialize repository"
+git -C "$init_pkg_dir" switch -q -c feat/add-pkg
+write_package "$init_pkg_dir" 0.1.0
+git -C "$init_pkg_dir" add package.json
+run_in "$init_pkg_dir" git commit -m "feat: add package.json"
+check_rc "initial package.json introduction on feature branch succeeds" 0 "$rc"
+run_cli "$init_pkg_dir" check --base main --pr-title "feat: add package.json"
+check_rc "check accepts initial package.json introduction PR" 0 "$rc"
+git -C "$init_pkg_dir" switch -q -c feat/sneak-after-init
+bump_version_file "$init_pkg_dir/package.json" 0.2.0
+git -C "$init_pkg_dir" add package.json
+git -C "$init_pkg_dir" -c core.hooksPath=/dev/null commit -qm "feat: sneak bump after init"
+run_cli "$init_pkg_dir" check --base main --pr-title "feat: sneak bump after init"
+check_rc "check rejects manual bump after initial introduction in same PR" 1 "$rc"
+contains "check names manual bump after initial introduction" "outside a release commit" "$out"
+git -C "$init_pkg_dir" switch -q main
+git -C "$init_pkg_dir" merge -q --ff-only feat/add-pkg
+doctor_json "$init_pkg_dir" --offline --strict
+check_rc "doctor --strict passes on ff-merged initial package.json commit" 0 "$rc"
+check_id "doctor version hygiene passes on single-parent initial package.json" versionHygiene PASS
+
+init_rel_plain="$WORK/hook-initial-release-plain"
+mkdir -p "$init_rel_plain"
+run_cli "$init_rel_plain" init --yes
+git -C "$init_rel_plain" add AGENTS.md .githooks
+run_in "$init_rel_plain" git commit -m "chore: initialize repository"
+run_cli "$init_rel_plain" release patch
+check_rc "release patch from versionless repo creates VERSION" 0 "$rc"
+check "versionless release writes 0.0.1 to VERSION" "$(tr -d '[:space:]' < "$init_rel_plain/VERSION")" 0.0.1
+run_cli "$init_rel_plain" check --tag v0.0.1
+check_rc "check --tag accepts versionless initial plain release" 0 "$rc"
+doctor_json "$init_rel_plain" --offline --strict
+check_rc "doctor --strict passes after versionless initial plain release" 0 "$rc"
+check_id "doctor version hygiene passes after versionless plain release" versionHygiene PASS
+check_id "doctor release tags pass after versionless plain release" releaseTags PASS
+
 merge_dir="$WORK/hook-merge"
 new_git_repo "$merge_dir"
 run_cli "$merge_dir" init --yes

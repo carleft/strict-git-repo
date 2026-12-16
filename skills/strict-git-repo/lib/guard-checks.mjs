@@ -228,29 +228,46 @@ function parentsOf(git, commit) {
 }
 
 function snapshotPaths(git, commit) {
-  const listed = git(["ls-tree", "-r", "--name-only", "-z", commit], { allowFail: true });
+  const listed = git(["ls-tree", "--full-tree", "-r", "--name-only", "-z", commit], { allowFail: true });
   if (listed.status !== 0) return [];
   return listed.stdout.split("\0").filter((file) => file && versionRule(file));
 }
 
-function snapshotAt(git, commit) {
-  const files = snapshotPaths(git, commit);
+function stagedPaths(git) {
+  const listed = git(["ls-files", "-z"], { allowFail: true });
+  if (listed.status !== 0) return [];
+  return [...new Set(listed.stdout.split("\0").filter((file) => file && versionRule(file)))];
+}
+
+function snapshotFromFiles(files, readContent) {
   const values = [];
   const details = [];
   for (const file of files) {
-    const content = showFile(git, `${commit}:${file}`);
+    const content = readContent(file);
     if (content == null) continue;
     try {
       const value = readVersion(content, versionRule(file));
       values.push(value);
       details.push(`${file}=${value}`);
     } catch (error) {
-      return { error: `${file}: ${error.message}`, version: null };
+      return { error: `${file}: ${error.message}`, version: null, hasFiles: files.length > 0 };
     }
   }
   const distinct = new Set(values);
-  if (distinct.size > 1) return { error: `version fields disagree: ${details.join(", ")}`, version: null };
-  return { version: values[0] ?? null, error: null };
+  if (distinct.size > 1) {
+    return { error: `version fields disagree: ${details.join(", ")}`, version: null, hasFiles: files.length > 0 };
+  }
+  return { version: values[0] ?? null, error: null, hasFiles: files.length > 0 };
+}
+
+function snapshotAt(git, commit) {
+  const files = snapshotPaths(git, commit);
+  return snapshotFromFiles(files, (file) => showFile(git, `${commit}:${file}`));
+}
+
+function stagedSnapshot(git) {
+  const files = stagedPaths(git);
+  return snapshotFromFiles(files, (file) => showFile(git, `:0:${file}`));
 }
 
 function diffAgainstParent(git, commit) {
@@ -276,7 +293,18 @@ function pushIssue(issues, file, message, kind) {
   issues.push({ rule: VERSION_RULE, file, message: clip(message), kind });
 }
 
-function assessFileChange({ previous, current, rule, parentVersion, release, label, file, issues, changedVersionFiles }) {
+function assessFileChange({
+  previous,
+  current,
+  rule,
+  parentVersion,
+  parentHasVersionFiles = Boolean(parentVersion),
+  release,
+  label,
+  file,
+  issues,
+  changedVersionFiles,
+}) {
   const deleted = previous != null && current == null;
   const added = previous == null && current != null;
   const parsedPrevious = previous == null ? null : parseVersionContent(previous, rule);
@@ -290,8 +318,9 @@ function assessFileChange({ previous, current, rule, parentVersion, release, lab
       extra: null,
       error: parsedCurrent?.error || parsedPrevious?.error || null,
     };
+  const initialVersionFile = !release && added && !parentHasVersionFiles && !delta.error;
   const projectVersionChanged = deleted || (added
-    ? !(parentVersion && delta.after === parentVersion)
+    ? !(initialVersionFile || (parentVersion && delta.after === parentVersion))
     : delta.changed);
   if (projectVersionChanged) changedVersionFiles.push(file);
   const prefix = label ? `${label} ` : "";
@@ -350,7 +379,7 @@ export function checkCommitVersionChange(cwd, sha) {
     return { changedVersionFiles, issues };
   }
   const parent = parents[0] ?? null;
-  const parentSnapshot = parent ? snapshotAt(git, parent) : { version: null, error: null };
+  const parentSnapshot = parent ? snapshotAt(git, parent) : { version: null, error: null, hasFiles: false };
   const label = commit.slice(0, 7);
   for (const entry of diff.entries) {
     const rule = versionRule(entry.file);
@@ -361,6 +390,7 @@ export function checkCommitVersionChange(cwd, sha) {
       current: deleted ? null : showFile(git, `${commit}:${entry.file}`),
       rule,
       parentVersion: parentSnapshot.version,
+      parentHasVersionFiles: parentSnapshot.hasFiles,
       release: Boolean(releaseVersion),
       label,
       file: entry.file,
@@ -417,9 +447,11 @@ export function checkStagedVersionChanges(cwd, { allowRelease = false } = {}) {
       issues: [{ rule: VERSION_RULE, file: null, message: "not a git repository", kind: "snapshot" }],
     };
   }
-  const head = git(["rev-parse", "--verify", "--quiet", "HEAD"], { allowFail: true });
+  const top = git(["rev-parse", "--show-toplevel"], { allowFail: true });
+  const repoGit = top.status === 0 && top.stdout.trim() ? makeGit(top.stdout.trim()) : git;
+  const head = repoGit(["rev-parse", "--verify", "--quiet", "HEAD"], { allowFail: true });
   if (head.status !== 0) return { changedVersionFiles: [], issues: [] };
-  const diff = git(["diff", "--cached", "--name-status", "--no-renames", "-z"], { allowFail: true });
+  const diff = repoGit(["diff", "--cached", "--name-status", "--no-renames", "-z"], { allowFail: true });
   if (diff.status !== 0) {
     const detail = (diff.stderr || diff.stdout || "").trim();
     return {
@@ -432,23 +464,32 @@ export function checkStagedVersionChanges(cwd, { allowRelease = false } = {}) {
       }],
     };
   }
-  const parentSnapshot = snapshotAt(git, "HEAD");
+  const parentSnapshot = snapshotAt(repoGit, "HEAD");
   const changedVersionFiles = [];
   const issues = [];
+  let touchedVersionFiles = false;
   for (const entry of parseNameStatus(diff.stdout)) {
     const rule = versionRule(entry.file);
     if (!rule) continue;
+    touchedVersionFiles = true;
     assessFileChange({
-      previous: showFile(git, `HEAD:${entry.file}`),
-      current: entry.status.startsWith("D") ? null : showFile(git, `:0:${entry.file}`),
+      previous: showFile(repoGit, `HEAD:${entry.file}`),
+      current: entry.status.startsWith("D") ? null : showFile(repoGit, `:0:${entry.file}`),
       rule,
       parentVersion: parentSnapshot.version,
+      parentHasVersionFiles: parentSnapshot.hasFiles,
       release: allowRelease,
       label: "",
       file: entry.file,
       issues,
       changedVersionFiles,
     });
+  }
+  if (!allowRelease && touchedVersionFiles) {
+    const next = stagedSnapshot(repoGit);
+    if (next.error && next.error !== parentSnapshot.error && next.error.startsWith("version fields disagree")) {
+      pushIssue(issues, null, next.error, "snapshot");
+    }
   }
   return { changedVersionFiles: [...new Set(changedVersionFiles)], issues };
 }
@@ -664,10 +705,9 @@ export function runChecks({
       add(VERSION_RULE, `version fields disappeared (${before.version} -> none)`);
     } else if (before.version && after.version && compareVersions(after.version, before.version) < 0) {
       add(VERSION_RULE, `version regressed from ${before.version} to ${after.version}`);
-    } else if (after.version && before.version !== after.version
+    } else if (before.version && after.version && before.version !== after.version
       && !hasCompliantRelease(cwd, git, commits, after.version)) {
-      const from = before.version ? `from ${before.version} ` : "";
-      add(VERSION_RULE, `version increased ${from}to ${after.version} without a compliant release commit`);
+      add(VERSION_RULE, `version increased from ${before.version} to ${after.version} without a compliant release commit`);
     }
   }
   if (resolvedTitle) {
