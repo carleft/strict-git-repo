@@ -4,13 +4,14 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: read
-  id-token: write
+permissions: {}
 
 jobs:
   npm:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,3 +32,55 @@ jobs:
           fi
       - run: npm test
       - run: npm publish
+
+  github-release:
+    needs: npm
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create GitHub Release
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "GitHub Release $TAG already exists; skipping."
+            exit 0
+          fi
+
+          notes_file="$(mktemp)"
+          trap 'rm -f "$notes_file"' EXIT
+
+          node -e '
+            const fs = require("node:fs");
+            const tag = process.env.TAG;
+            const out = process.argv[1];
+            if (!fs.existsSync("CHANGELOG.md")) process.exit(0);
+            const lines = fs.readFileSync("CHANGELOG.md", "utf8").split(/\r?\n/);
+            const prefix = `## ${tag}`;
+            const start = lines.findIndex(
+              (line) => line === prefix || line.startsWith(`${prefix} `) || line.startsWith(`${prefix}(`)
+            );
+            if (start === -1) process.exit(0);
+            const body = [];
+            for (let i = start + 1; i < lines.length; i++) {
+              if (lines[i].startsWith("## ")) break;
+              body.push(lines[i]);
+            }
+            const text = body.join("\n").trim();
+            if (text) fs.writeFileSync(out, `${text}\n`, "utf8");
+          ' "$notes_file"
+
+          args=(--verify-tag --title "$TAG")
+          if [[ "$TAG" == *-* ]]; then
+            args+=(--prerelease)
+          fi
+
+          if [[ -s "$notes_file" ]]; then
+            gh release create "$TAG" "${args[@]}" --notes-file "$notes_file"
+          else
+            gh release create "$TAG" "${args[@]}" --generate-notes
+          fi
