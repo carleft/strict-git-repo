@@ -2,6 +2,17 @@
 
 <!-- releases -->
 
+## v0.4.6 (2026-12-17)
+
+### Fixes
+
+- **guard**: pin the CI workflow fallback CLI version (`e3ed57f`)
+- **guard**: harden hooks, release rollback, and guard bypass checks (`0ad4d02`)
+
+### Other
+
+- **release**: create GitHub Release on tag push (`4ae2863`)
+
 ## v0.4.5 (2026-12-17)
 
 ### Features
