@@ -1,7 +1,26 @@
-const AGENTS_BEGIN = "<!-- strict-git-repo:begin -->";
-const AGENTS_END = "<!-- strict-git-repo:end -->";
+import { readFileSync } from "node:fs";
+
+export const AGENTS_BEGIN = "<!-- strict-git-repo:begin -->";
+export const AGENTS_END = "<!-- strict-git-repo:end -->";
 const HOOK_NAMES = new Set(["pre-commit", "commit-msg", "pre-push", "agent-guard"]);
 const GUARD_COMMAND = '"$CLAUDE_PROJECT_DIR/.githooks/strict-git-repo-agent-guard"';
+
+function packageVersion() {
+  try {
+    return readFileSync(new URL("../VERSION", import.meta.url), "utf8").trim();
+  } catch {
+    try {
+      return JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")).version ?? "";
+    } catch {
+      return "";
+    }
+  }
+}
+
+function npmPackage() {
+  const match = /^(\d+)\.(\d+)\.\d+$/.exec(packageVersion());
+  return match ? `strict-git-repo@${match[1]}.${match[2]}` : "strict-git-repo";
+}
 
 export function renderAgentsBlock({ branch = "main" } = {}) {
   const name = String(branch);
@@ -34,7 +53,10 @@ elif [ -x "$REPO_ROOT/node_modules/.bin/strict-git-repo" ]; then
 elif command -v strict-git-repo >/dev/null 2>&1; then
   exec strict-git-repo hook ${hookName} "$@"
 elif command -v npx >/dev/null 2>&1; then
-  exec npx --yes strict-git-repo hook ${hookName} "$@"
+  if npx --no-install strict-git-repo --version >/dev/null 2>&1; then
+    exec npx --no-install strict-git-repo hook ${hookName} "$@"
+  fi
+  exec npx --yes ${npmPackage()} hook ${hookName} "$@"
 else
   echo "strict-git-repo: CLI not found; install strict-git-repo or set STRICT_GIT_REPO_BIN" >&2
   exit 1
@@ -137,6 +159,6 @@ jobs:
         env:
           BASE_REF: \${{ github.base_ref }}
           PR_TITLE: \${{ github.event.pull_request.title }}
-        run: npx --yes strict-git-repo check --base "origin/$BASE_REF" --pr-title "$PR_TITLE"
+        run: npx --yes ${npmPackage()} check --base "origin/$BASE_REF" --pr-title "$PR_TITLE"
 `;
 }

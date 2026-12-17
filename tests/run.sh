@@ -519,6 +519,21 @@ check_id "mismatched worktree versions fail" versionHygiene FAIL
 contains "worktree mismatch is named" "version fields disagree" "$json_detail"
 contains "worktree VERSION is shown" "VERSION=1.2.3" "$json_detail"
 
+merge_hygiene="$WORK/doctor-merge-hygiene"
+new_git_repo "$merge_hygiene"
+write_package "$merge_hygiene" 1.0.0
+git -C "$merge_hygiene" add package.json
+qcommit "$merge_hygiene" "feat: initial app"
+git -C "$merge_hygiene" switch -q -c feat/merge-bump
+bump_version_file "$merge_hygiene/package.json" 1.0.1
+git -C "$merge_hygiene" add package.json
+qcommit "$merge_hygiene" "feat: bump on the branch"
+git -C "$merge_hygiene" switch -q main
+git -C "$merge_hygiene" merge --no-ff feat/merge-bump -qm "Merge branch 'feat/merge-bump'"
+doctor_json "$merge_hygiene"
+check_id "no-ff merge version edit fails" versionHygiene FAIL
+contains "no-ff merge version edit is named" "edited package.json version" "$json_detail"
+
 tag_none="$fresh_dir"
 doctor_json "$tag_none"
 check_id "repo without tags reports info" releaseTags INFO
@@ -657,6 +672,53 @@ printf 'Project notes only.\n' > "$plain_agents/AGENTS.md"
 doctor_json "$plain_agents"
 check_id "AGENTS.md without git rules warns" agentInstructions WARN
 contains "plain AGENTS.md is named" "AGENTS.md has no Git workflow rules" "$json_detail"
+
+guidance_neg="$WORK/doctor-guidance-negated"
+new_git_repo "$guidance_neg"
+cat > "$guidance_neg/AGENTS.md" <<'EOF'
+# House rules
+
+We do not use Conventional Commits in this repository.
+Always commit directly on main and skip branches for small edits.
+EOF
+doctor_json "$guidance_neg"
+check_id "negated guidance alone does not pass" agentInstructions WARN
+
+guidance_one="$WORK/doctor-guidance-one"
+new_git_repo "$guidance_one"
+cat > "$guidance_one/AGENTS.md" <<'EOF'
+# House rules
+
+Use Conventional Commits for every change.
+EOF
+doctor_json "$guidance_one"
+check_id "one Git rule is not enough to pass" agentInstructions WARN
+
+guidance_two="$WORK/doctor-guidance-two"
+new_git_repo "$guidance_two"
+cat > "$guidance_two/AGENTS.md" <<'EOF'
+# House rules
+
+Use Conventional Commits for every change.
+Never commit directly on main; branch first.
+EOF
+doctor_json "$guidance_two"
+check_id "two independent Git rules pass" agentInstructions PASS
+
+guidance_block="$WORK/doctor-guidance-block"
+new_git_repo "$guidance_block"
+cat > "$guidance_block/AGENTS.md" <<'EOF'
+# House rules
+
+Do not use Conventional Commits.
+
+<!-- strict-git-repo:begin -->
+## Git workflow
+<!-- strict-git-repo:end -->
+EOF
+doctor_json "$guidance_block"
+check_id "managed block passes regardless of other text" agentInstructions PASS
+contains "managed block is named" "strict-git-repo block in AGENTS.md" "$json_detail"
 
 shape_dir="$WORK/doctor-shape"
 new_git_repo "$shape_dir"
@@ -954,7 +1016,8 @@ run_cli "$ci_dir" init --yes --github-ci
 check_rc "init --github-ci exits 0" 0 "$rc"
 ci_file="$ci_dir/.github/workflows/git-guard.yml"
 if [[ -f "$ci_file" ]]; then ok "init --github-ci writes the workflow"; else bad "init --github-ci writes the workflow"; fi
-contains "workflow names the check" "npx --yes strict-git-repo check" "$(cat "$ci_file")"
+contains "workflow names the check" "npx --yes strict-git-repo@$(cut -d. -f1-2 <<<"$root_ver") check" "$(cat "$ci_file")"
+not_contains "workflow avoids an unpinned npx --yes" "npx --yes strict-git-repo check" "$(cat "$ci_file")"
 contains "workflow passes the base ref from env" 'origin/$BASE_REF' "$(cat "$ci_file")"
 contains "workflow passes the PR title from env" '"$PR_TITLE"' "$(cat "$ci_file")"
 contains "workflow stores the title in env" "PR_TITLE: \${{ github.event.pull_request.title }}" "$(cat "$ci_file")"
@@ -963,12 +1026,36 @@ if grep -Eq 'run:.*\$\{\{' "$ci_file"; then
 else
   ok "workflow keeps github expressions out of run"
 fi
+for hook in pre-commit commit-msg pre-push; do
+  shim_text="$(cat "$ci_dir/.githooks/$hook")"
+  contains "shim $hook prefers local source" 'skills/strict-git-repo/bin/strict-git-repo.mjs' "$shim_text"
+  contains "shim $hook tries npx --no-install" "npx --no-install strict-git-repo" "$shim_text"
+  contains "shim $hook pins the fallback major.minor" "npx --yes strict-git-repo@$(cut -d. -f1-2 <<<"$root_ver")" "$shim_text"
+  not_contains "shim $hook avoids an unpinned npx --yes" "npx --yes strict-git-repo hook" "$shim_text"
+done
 run_cli "$ci_dir" init --yes --ci
 check_rc "removed --ci flag fails cleanly" 1 "$rc"
 contains "removed --ci flag is reported unknown" 'unknown option "--ci"' "$out"
 run_cli "$ci_dir" init --yes --agent claude
 check_rc "removed --agent flag fails cleanly" 1 "$rc"
 contains "removed --agent flag is reported unknown" 'unknown option "--agent"' "$out"
+
+hooks_conflict="$WORK/init-hooks-path-conflict"
+new_git_repo "$hooks_conflict"
+git -C "$hooks_conflict" config core.hooksPath .husky/_
+run_cli "$hooks_conflict" init --yes
+check_rc "init refuses to overwrite core.hooksPath" 1 "$rc"
+contains "hooksPath conflict names the current value" '.husky/_' "$out"
+contains "hooksPath conflict asks for --force" "--force" "$out"
+check "hooksPath conflict keeps the existing value" "$(git -C "$hooks_conflict" config --local --get core.hooksPath)" ".husky/_"
+if [[ -e "$hooks_conflict/AGENTS.md" ]]; then bad "hooksPath conflict wrote AGENTS.md"; else ok "hooksPath conflict writes nothing"; fi
+run_cli "$hooks_conflict" init --yes --dry-run
+check_rc "hooksPath conflict also fails on dry-run" 1 "$rc"
+contains "hooksPath dry-run conflict names the current value" '.husky/_' "$out"
+check "hooksPath dry-run conflict keeps the existing value" "$(git -C "$hooks_conflict" config --local --get core.hooksPath)" ".husky/_"
+run_cli "$hooks_conflict" init --yes --force
+check_rc "init --force replaces core.hooksPath" 0 "$rc"
+check "forced hooksPath is .githooks" "$(git -C "$hooks_conflict" config --local --get core.hooksPath)" ".githooks"
 
 conflict_dir="$WORK/init-conflict"
 new_git_repo "$conflict_dir"
@@ -1522,11 +1609,33 @@ expect_block "hooksPath override" "git -c core.hooksPath=/tmp commit" "disable G
 expect_block "hooksPath config" "git config core.hooksPath /tmp" "disable Git hooks"
 expect_block "force-push main" "git push --force origin main" "Force-push to 'main'"
 expect_block "manual tag" "git tag v1.2.3" "npx strict-git-repo release"
+expect_block "manual pre-release tag" "git tag v1.2.3-rc.1" "npx strict-git-repo release"
 expect_block "bash -c no-verify" "bash -c \"git commit --no-verify -m 'fix: x'\"" "--no-verify"
 expect_block "switch to main then commit" "git switch main && git commit" "do not commit directly on 'main'"
 expect_allow "message mentions --no-verify" "git commit -m \"feat: explain --no-verify\""
 expect_allow "push dry-run of a feature branch" "git push -n origin feat/x"
 expect_allow "ordinary push of main" "git push origin main"
+expect_block "env -S command string" "env -S \"git commit --no-verify -m 'fix: x'\"" "--no-verify"
+expect_block "env --split-string command string" "env --split-string \"git commit --no-verify -m 'fix: x'\"" "--no-verify"
+expect_block "env --split-string= command string" "env --split-string=\"git commit --no-verify -m 'fix: x'\"" "--no-verify"
+expect_block "GIT_CONFIG_COUNT hooksPath" "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/tmp git commit" "disable Git hooks"
+expect_block "GIT_CONFIG_KEY hooksPath without count" "GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/tmp git commit" "disable Git hooks"
+expect_block "GIT_CONFIG_PARAMETERS hooksPath" "GIT_CONFIG_PARAMETERS='core.hooksPath=/tmp' git commit" "disable Git hooks"
+expect_block "GIT_CONFIG_PARAMETERS alias" "GIT_CONFIG_PARAMETERS='alias.ci=commit --no-verify' git ci" "disable Git hooks"
+expect_block "subshell commit" "(git commit --no-verify -m 'fix: x')" "--no-verify"
+expect_block "command substitution" "echo \$(git commit --no-verify -m 'fix: x')" "--no-verify"
+expect_block "backtick substitution" "echo \`git commit --no-verify -m 'fix: x'\`" "--no-verify"
+expect_block "eval command" "eval \"git commit --no-verify -m 'fix: x'\"" "--no-verify"
+expect_block "temporary alias commit" "git -c alias.ci='commit --no-verify' ci" "disable Git hooks"
+expect_block "temporary alias push" "git -c alias.p='push --force origin main' p" "disable Git hooks"
+expect_block "config-env alias" "git --config-env=alias.ci=CI_ALIAS ci" "disable Git hooks"
+expect_block "push delete main" "git push -d origin main" "Deleting 'main'"
+expect_block "push --delete main" "git push --delete origin main" "Deleting 'main'"
+expect_block "push empty source main" "git push origin :main" "Deleting 'main'"
+expect_block "push empty full ref main" "git push origin :refs/heads/main" "Deleting 'main'"
+expect_block "push empty source main without a remote" "git push :main" "Deleting 'main'"
+expect_allow "push delete feature branch" "git push -d origin feat/old"
+expect_allow "push empty source feature branch" "git push origin :feat/old"
 expect_allow "tag listing" "git tag -l"
 git -C "$agent_dir" switch -q main
 expect_block "commit on main" "git commit" "do not commit directly on 'main'"
@@ -1544,6 +1653,75 @@ check_rc "non-git cwd is allowed" 0 "$rc"
 check "non-git cwd is silent" "$out" ""
 
 # ---------------------------------------------------------------- check
+toml_dir="$WORK/toml-multiline"
+new_git_repo "$toml_dir"
+cat > "$toml_dir/pyproject.toml" <<'EOF'
+[project]
+name = "demo"
+classifiers = [
+  "[demo] first",
+  "[demo] second",
+]
+description = """
+[not-a-section]
+still the description
+"""
+version = "1.0.0"
+EOF
+git -C "$toml_dir" add pyproject.toml
+qcommit "$toml_dir" "feat: add pyproject"
+node --input-type=module -e '
+  import { readFileSync, writeFileSync } from "node:fs";
+  const file = process.argv[1];
+  writeFileSync(file, readFileSync(file, "utf8").replace("demo", "renamed"));
+' "$toml_dir/pyproject.toml"
+git -C "$toml_dir" add pyproject.toml
+qcommit "$toml_dir" "docs: rename description"
+doctor_json "$toml_dir"
+check_id "TOML multiline arrays and strings keep the section open" versionHygiene PASS
+run_cli "$toml_dir" release patch
+check_rc "TOML multiline release succeeds" 0 "$rc"
+check "TOML multiline release bumps the version" "$(grep -E '^version = ' "$toml_dir/pyproject.toml")" 'version = "1.0.1"'
+check "TOML multiline arrays are preserved" "$(grep -cF '"[demo] first"' "$toml_dir/pyproject.toml")" 1
+check "TOML multiline strings are preserved" "$(grep -cF '[not-a-section]' "$toml_dir/pyproject.toml")" 1
+
+cargo_ws="$WORK/cargo-workspace"
+new_git_repo "$cargo_ws"
+cat > "$cargo_ws/Cargo.toml" <<'EOF'
+[workspace]
+members = ["crates/demo"]
+
+[workspace.package]
+version = "1.2.3"
+edition = "2021"
+EOF
+write_package "$cargo_ws" 1.2.3
+git -C "$cargo_ws" add Cargo.toml package.json
+qcommit "$cargo_ws" "feat: add workspace"
+doctor_json "$cargo_ws"
+check_id "Cargo workspace package version is tracked" versionHygiene PASS
+run_cli "$cargo_ws" release patch
+check_rc "Cargo workspace release succeeds" 0 "$rc"
+check "Cargo workspace version is bumped" "$(grep -E '^version = ' "$cargo_ws/Cargo.toml")" 'version = "1.2.4"'
+check "Cargo workspace release bumps package.json" "$(node -p 'require(process.argv[1]).version' "$cargo_ws/package.json")" 1.2.4
+
+inherited_check="$(node --input-type=module -e '
+  import { readVersionFromContent, replaceVersionInContent } from "./skills/strict-git-repo/lib/version-files.mjs";
+  const rule = { path: "Cargo.toml", type: "toml", section: "package", fallbackSection: "workspace.package" };
+  const inherited = "[package]\nname = \"demo\"\nversion.workspace = true\n";
+  const inline = "[package]\nname = \"demo\"\nversion = { workspace = true }\n";
+  const root = "[workspace]\nmembers = []\n\n[workspace.package]\nversion = \"2.0.0\"\n";
+  const read = (text) => readVersionFromContent(text, rule);
+  const wrote = replaceVersionInContent(inherited, rule, "3.0.0");
+  process.stdout.write([
+    read(inherited),
+    read(inline),
+    read(root),
+    wrote === inherited ? "unchanged" : "changed",
+  ].map((value) => (value === null ? "null" : String(value))).join(" "));
+')"
+check "Cargo workspace inheritance is skipped safely" "$inherited_check" "null null 2.0.0 unchanged"
+
 check_ok="$WORK/check-ok"
 new_git_repo "$check_ok"
 write_package "$check_ok" 1.0.0
@@ -1632,6 +1810,38 @@ fail_json="$(node -e '
   process.stdout.write(report.ok === false && item && item.rule && item.message ? "ok" : "bad");
 ' <<<"$out")"
 check "check --json failures include rule and message" "$fail_json" ok
+
+check_multi="$WORK/check-multi-release"
+new_git_repo "$check_multi"
+write_package "$check_multi" 1.0.0
+git -C "$check_multi" add package.json
+qcommit "$check_multi" "feat: initial app"
+for version in 1.0.1 1.0.2; do
+  bump_version_file "$check_multi/package.json" "$version"
+  git -C "$check_multi" add package.json
+  qcommit "$check_multi" "chore(release): v$version"
+done
+run_cli "$check_multi" check --base HEAD~2 --pr-title "chore(release): v1.0.2"
+check_rc "check keeps the newest release in a multi-release PR" 0 "$rc"
+contains "multi-release PR reports ok" "check: ok" "$out"
+run_cli "$check_multi" check --base HEAD~2 --pr-title "chore(release): v1.0.1"
+check_rc "check rejects the older release title" 1 "$rc"
+contains "older release title is named" 'chore(release): v1.0.2' "$out"
+
+check_merge="$WORK/check-merge-version"
+new_git_repo "$check_merge"
+write_package "$check_merge" 1.0.0
+git -C "$check_merge" add package.json
+qcommit "$check_merge" "feat: initial app"
+git -C "$check_merge" switch -q -c feat/merge-version
+bump_version_file "$check_merge/package.json" 1.0.1
+git -C "$check_merge" add package.json
+qcommit "$check_merge" "feat: bump on branch"
+git -C "$check_merge" switch -q main
+git -C "$check_merge" merge --no-ff feat/merge-version -qm "Merge branch 'feat/merge-version'"
+run_cli "$check_merge" check --base HEAD~1
+check_rc "check rejects a no-ff merge version edit" 1 "$rc"
+contains "no-ff merge check names the version edit" "outside a release commit" "$out"
 
 run_cli "$tag_bad" check --tag v1.2.3
 check_rc "check --tag rejects a non-release tag" 1 "$rc"
@@ -1838,6 +2048,59 @@ if git -C "$no_tag_dir" rev-parse --verify -q refs/tags/v1.0.1 >/dev/null; then
 else
   ok "no-tag creates no tag"
 fi
+
+rollback_dir="$WORK/release-rollback"
+new_git_repo "$rollback_dir"
+write_versions "$rollback_dir" 1.0.0
+git -C "$rollback_dir" add -A
+qcommit "$rollback_dir" "feat: initial app"
+cat > "$rollback_dir/.git/hooks/pre-commit" <<'HOOK'
+#!/usr/bin/env sh
+exit 1
+HOOK
+chmod +x "$rollback_dir/.git/hooks/pre-commit"
+rollback_head="$(git -C "$rollback_dir" rev-parse HEAD)"
+run_cli "$rollback_dir" release patch
+check_rc "release commit failure exits 1" 1 "$rc"
+contains "release commit failure is named" "release commit failed" "$out"
+check "release failure keeps HEAD" "$(git -C "$rollback_dir" rev-parse HEAD)" "$rollback_head"
+check "release failure restores version files" "$(versions_of "$rollback_dir")" "1.0.0 1.0.0 1.0.0 1.0.0"
+check "release failure unstages everything" "$(git -C "$rollback_dir" diff --cached --name-only)" ""
+check "release failure leaves the tree clean" "$(git -C "$rollback_dir" status --porcelain)" ""
+if [[ -e "$rollback_dir/CHANGELOG.md" ]]; then bad "release failure kept a new CHANGELOG.md"; else ok "release failure deletes a new CHANGELOG.md"; fi
+if git -C "$rollback_dir" rev-parse --verify -q refs/tags/v1.0.1 >/dev/null; then
+  bad "release failure created a tag"
+else
+  ok "release failure creates no tag"
+fi
+
+rollback_log_dir="$WORK/release-rollback-log"
+new_git_repo "$rollback_log_dir"
+write_versions "$rollback_log_dir" 1.0.0
+cat > "$rollback_log_dir/CHANGELOG.md" <<'EOF'
+# Changelog
+
+## v0.9.0 (2020-01-01)
+
+- legacy seed
+EOF
+git -C "$rollback_log_dir" add -A
+qcommit "$rollback_log_dir" "feat: initial app"
+cp "$rollback_log_dir/CHANGELOG.md" "$WORK/rollback-changelog.before"
+cat > "$rollback_log_dir/.git/hooks/pre-commit" <<'HOOK'
+#!/usr/bin/env sh
+exit 1
+HOOK
+chmod +x "$rollback_log_dir/.git/hooks/pre-commit"
+run_cli "$rollback_log_dir" release patch
+check_rc "release with an existing changelog fails cleanly" 1 "$rc"
+if cmp -s "$rollback_log_dir/CHANGELOG.md" "$WORK/rollback-changelog.before"; then
+  ok "release failure restores the existing CHANGELOG.md"
+else
+  bad "release failure rewrote the existing CHANGELOG.md"
+fi
+check "release failure with a changelog restores versions" "$(versions_of "$rollback_log_dir")" "1.0.0 1.0.0 1.0.0 1.0.0"
+check "release failure with a changelog leaves the tree clean" "$(git -C "$rollback_log_dir" status --porcelain)" ""
 
 printf '\npassed: %d  failed: %d  elapsed: %ds\n' "$pass" "$fail" "$SECONDS"
 [[ "$fail" -eq 0 ]]

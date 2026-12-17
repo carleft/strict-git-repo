@@ -70,7 +70,7 @@ npx strict-git-repo init ./my-app
 | `.githooks/strict-git-repo-agent-guard`、`.claude/settings.json` | 可选的 Claude Code `PreToolUse` Bash 拦截，挡住绕过 hook 和直推 `main`，只有传 `--claude-hooks` 时才生成。 |
 | `.github/workflows/git-guard.yml` | 可选的 GitHub Actions PR 检查 workflow，只有传 `--github-ci` 时才生成。 |
 
-把这些文件提交到短分支再合回主干即可。如果仓库里已有同名自定义脚本，传 `--force` 可覆盖。
+把这些文件提交到短分支再合回主干即可。如果仓库里已有同名自定义脚本，传 `--force` 可覆盖；如果本地 `core.hooksPath` 已指向其他目录（例如 `.husky/_`），也要显式传 `--force` 才会改写，否则 `init` 会把它报成冲突并保留原值。
 
 </details>
 
@@ -126,6 +126,9 @@ Skill 文件在 [`skills/strict-git-repo/SKILL.md`](skills/strict-git-repo/SKILL
 > - GitHub 免费版私有库用不了服务端 Rulesets，此时主要靠本地和 Agent 侧拦截，`doctor` 会如实说明。
 > - 版本号追踪支持 `json`、`toml`（`pyproject.toml` / `Cargo.toml`）和 `plain`（`VERSION`、`skills/*/VERSION`）。
 > - 需要 Node 18+ 和 Git（`gh` 可选，仅用于 `doctor` 检查远端状态）。`release` 不会自动推送，请检查完提交和 tag 后手动推送。
+> - 版本号统一为三段式 `MAJOR.MINOR.PATCH`，不接受 pre-release / build 后缀；`agent-guard` 会拦截手工创建或移动 `v*` 标签（包括 pre-release 名称），发版一律走 `release`。
+> - Claude Code `PreToolUse` 拦截会先拆开 `env -S` / `--split-string`、子 shell、`$(...)` / 反引号、`eval`，以及 `GIT_CONFIG_*`、`-c alias.*`、`--config-env=alias.*` 等 Git 配置/别名绕过，并拦截删除主分支的 `git push`。这是启发式检查，不是完整 Shell 解析器。
+> - 如果拦截器读不到或解析不了 stdin 输入，或内部异常，会 fail-open（`exit 0`），避免卡死 Agent 终端；因此畸形命令可能被放过。
 
 ## License
 

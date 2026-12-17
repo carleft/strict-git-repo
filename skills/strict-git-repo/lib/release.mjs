@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import {
   bumpVersion,
   compareVersions,
@@ -12,15 +13,16 @@ import {
   renderChangelogSection,
   updateChangelog,
 } from "./changelog.mjs";
+import { gitAt as git } from "./git.mjs";
 
-function git(cwd, args, { allowFail = false, env } = {}) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8", ...(env ? { env } : {}) });
-  if (result.error) throw new Error(`git ${args.join(" ")}: ${result.error.message}`);
-  if (result.status !== 0 && !allowFail) {
-    const detail = (result.stderr || result.stdout || "").trim();
-    throw new Error(`git ${args.join(" ")} failed${detail ? `: ${detail}` : ""}`);
-  }
-  return result;
+function captureFile(file) {
+  if (!existsSync(file)) return { file, existed: false, content: null };
+  return { file, existed: true, content: readFileSync(file, "utf8") };
+}
+
+function restoreFile(state) {
+  if (state.existed) writeFileSync(state.file, state.content);
+  else rmSync(state.file, { force: true });
 }
 
 export function planRelease({ cwd = process.cwd(), bump = "patch", changelog = true, date } = {}) {
@@ -64,19 +66,44 @@ export function release(options = {}) {
     const existing = git(plan.cwd, ["rev-parse", "--verify", "--quiet", `refs/tags/v${plan.next}`], { allowFail: true });
     if (existing.status === 0) throw new Error(`tag v${plan.next} already exists`);
   }
-  const changed = writeVersionFiles(plan.cwd, plan.next, plan.rules);
-  if (changed.length === 0) throw new Error("version files did not change");
-  const changelogUpdate = noChangelog
-    ? null
-    : updateChangelog(plan.cwd, { version: plan.next, date });
-  const staged = changelogUpdate ? [...changed, changelogUpdate.path] : changed;
-  git(plan.cwd, ["add", "--", ...staged]);
-  const commit = git(plan.cwd, ["commit", "-m", `chore(release): v${plan.next}`], {
-    allowFail: true,
-    env: { ...process.env, STRICT_GIT_REPO_RELEASE: "1" },
-  });
-  if (commit.status !== 0) {
-    throw new Error(`release commit failed: ${(commit.stderr || commit.stdout || "").trim()}`);
+  const originals = new Map();
+  const remember = (relative) => {
+    const file = path.join(plan.cwd, relative);
+    if (!originals.has(file)) originals.set(file, captureFile(file));
+  };
+  for (const rule of plan.rules) remember(rule.path);
+  if (!noChangelog) remember("CHANGELOG.md");
+
+  let changed;
+  let changelogUpdate;
+  try {
+    changed = writeVersionFiles(plan.cwd, plan.next, plan.rules);
+    if (changed.length === 0) throw new Error("version files did not change");
+    changelogUpdate = noChangelog
+      ? null
+      : updateChangelog(plan.cwd, { version: plan.next, date });
+    const staged = changelogUpdate ? [...changed, changelogUpdate.path] : changed;
+    const added = git(plan.cwd, ["add", "--", ...staged], { allowFail: true });
+    if (added.status !== 0) {
+      throw new Error(`release staging failed: ${(added.stderr || added.stdout || "").trim()}`);
+    }
+    const commit = git(plan.cwd, ["commit", "-m", `chore(release): v${plan.next}`], {
+      allowFail: true,
+      env: { ...process.env, STRICT_GIT_REPO_RELEASE: "1" },
+    });
+    if (commit.status !== 0) {
+      throw new Error(`release commit failed: ${(commit.stderr || commit.stdout || "").trim()}`);
+    }
+  } catch (error) {
+    git(plan.cwd, ["reset", "-q"], { allowFail: true });
+    for (const state of originals.values()) {
+      try {
+        restoreFile(state);
+      } catch {
+        // Keep the original release error.
+      }
+    }
+    throw error;
   }
   if (!noTag) {
     const tag = git(plan.cwd, ["tag", "-a", `v${plan.next}`, "-m", `v${plan.next}`], { allowFail: true });

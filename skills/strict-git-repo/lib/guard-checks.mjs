@@ -1,46 +1,25 @@
-import { spawnSync } from "node:child_process";
+import {
+  detectMainBranch,
+  gitAt,
+  hasGitIdentity,
+  makeGit,
+  parseNameStatus,
+} from "./git.mjs";
 import {
   compareVersions,
   isVersion,
+  normalizeTomlVersion,
   readVersionFromContent,
   ruleForPath,
 } from "./version-files.mjs";
 
-const CONVENTIONAL = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([A-Za-z0-9._/-]+\))?!?: .+/;
+export { gitAt, hasGitIdentity };
+
+export const CONVENTIONAL =
+  /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(?:\(([A-Za-z0-9._/-]+)\))?(!)?: (.+)$/;
 const MERGE_SUBJECT = /^Merge\b/;
-const RELEASE_EXTRA_FILES = new Set(["CHANGELOG.md"]);
+export const RELEASE_EXTRA_FILES = new Set(["CHANGELOG.md"]);
 const VERSION_RULE = "version-release-only";
-
-export function gitAt(cwd, args, { allowFail = false, maxBuffer = 20 * 1024 * 1024 } = {}) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer });
-  if (result.error) throw new Error(`git ${args.join(" ")}: ${result.error.message}`);
-  if (result.status !== 0 && !allowFail) {
-    const detail = (result.stderr || result.stdout || "").trim();
-    throw new Error(`git ${args.join(" ")} failed${detail ? `: ${detail}` : ""}`);
-  }
-  return result;
-}
-
-function gitConfigValue(cwd, key, { includeLocal = true } = {}) {
-  const scopes = includeLocal ? [[]] : [["--global"], ["--system"]];
-  for (const scope of scopes) {
-    const result = gitAt(cwd, ["config", ...scope, "--get", key], { allowFail: true });
-    if (result.status === 0 && result.stdout.trim()) return result.stdout.trim();
-  }
-  return "";
-}
-
-export function hasGitIdentity(cwd, { includeLocal = true } = {}) {
-  const authorName = process.env.GIT_AUTHOR_NAME?.trim() || gitConfigValue(cwd, "user.name", { includeLocal });
-  const authorEmail = process.env.GIT_AUTHOR_EMAIL?.trim() || gitConfigValue(cwd, "user.email", { includeLocal });
-  const committerName = process.env.GIT_COMMITTER_NAME?.trim() || gitConfigValue(cwd, "user.name", { includeLocal });
-  const committerEmail = process.env.GIT_COMMITTER_EMAIL?.trim() || gitConfigValue(cwd, "user.email", { includeLocal });
-  return Boolean(authorName && authorEmail && committerName && committerEmail);
-}
-
-function makeGit(cwd) {
-  return (args, options) => gitAt(cwd, args, options);
-}
 
 export function versionRule(file) {
   return ruleForPath(file);
@@ -148,35 +127,9 @@ function jsonVersionOnly(beforeContent, afterContent, pointers) {
   return jsonDifference(before, after);
 }
 
-function tomlSection(content, section) {
-  const lines = content.split(/\r?\n/);
-  const escaped = section.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const header = new RegExp(`^\\s*\\[${escaped}\\]\\s*(?:#.*)?$`);
-  const start = lines.findIndex((line) => header.test(line));
-  if (start === -1) throw new Error(`cannot find [${section}]`);
-  let end = lines.length;
-  for (let index = start + 1; index < lines.length; index += 1) {
-    if (/^\s*\[/.test(lines[index])) {
-      end = index;
-      break;
-    }
-  }
-  return { lines, start, end };
-}
-
-function tomlVersionOnly(beforeContent, afterContent, section) {
-  const normalized = (content) => {
-    const { lines, start, end } = tomlSection(content, section);
-    for (let index = start + 1; index < end; index += 1) {
-      const match = lines[index].match(/^(\s*version\s*=\s*)(?:"[^"]+"|'[^']+')(\s*(?:#.*)?)$/);
-      if (!match) continue;
-      lines[index] = `${match[1]}<version>${match[2]}`;
-      return lines.join("\n");
-    }
-    throw new Error(`cannot find version in [${section}]`);
-  };
-  if (normalized(beforeContent) === normalized(afterContent)) return null;
-  return `[${section}] changed more than the version field`;
+function tomlVersionOnly(beforeContent, afterContent, rule) {
+  if (normalizeTomlVersion(beforeContent, rule) === normalizeTomlVersion(afterContent, rule)) return null;
+  return `[${rule.section}] changed more than the version field`;
 }
 
 function clip(text) {
@@ -185,11 +138,12 @@ function clip(text) {
 }
 
 function parseVersionContent(content, rule) {
-  if (content == null) return { missing: true, version: null, error: null };
+  if (content == null) return { missing: true, version: null, error: null, skipped: false };
   try {
-    return { missing: false, version: readVersion(content, rule), error: null };
+    const version = readVersion(content, rule);
+    return { missing: false, version, error: null, skipped: version == null };
   } catch (error) {
-    return { missing: false, version: null, error: error.message };
+    return { missing: false, version: null, error: error.message, skipped: false };
   }
 }
 
@@ -197,9 +151,10 @@ function versionDelta(beforeContent, afterContent, rule) {
   const before = parseVersionContent(beforeContent, rule);
   const after = parseVersionContent(afterContent, rule);
   const sameError = Boolean(before.error && after.error && before.error === after.error);
-  const changed = !sameError && (
+  const changed = !sameError && !(before.skipped && after.skipped) && (
     before.missing !== after.missing
     || before.version !== after.version
+    || before.skipped !== after.skipped
     || Boolean(before.error) !== Boolean(after.error)
   );
   let extra = null;
@@ -207,7 +162,7 @@ function versionDelta(beforeContent, afterContent, rule) {
     try {
       extra = rule.type === "json"
         ? jsonVersionOnly(beforeContent, afterContent, rule.pointers ?? [["version"]])
-        : tomlVersionOnly(beforeContent, afterContent, rule.section);
+        : tomlVersionOnly(beforeContent, afterContent, rule);
     } catch (error) {
       extra = error.message;
     }
@@ -224,18 +179,6 @@ function versionDelta(beforeContent, afterContent, rule) {
 function showFile(git, spec) {
   const shown = git(["show", spec], { allowFail: true });
   return shown.status === 0 ? shown.stdout : null;
-}
-
-function parseNameStatus(text) {
-  const parts = text.split("\0");
-  const entries = [];
-  for (let index = 0; index < parts.length - 1; index += 2) {
-    const status = parts[index];
-    const file = parts[index + 1];
-    if (!status || !file) continue;
-    entries.push({ status, file });
-  }
-  return entries;
 }
 
 function parentsOf(git, commit) {
@@ -264,6 +207,7 @@ function snapshotFromFiles(files, readContent) {
     if (content == null) continue;
     try {
       const value = readVersion(content, versionRule(file));
+      if (value == null) continue;
       values.push(value);
       details.push(`${file}=${value}`);
     } catch (error) {
@@ -272,9 +216,9 @@ function snapshotFromFiles(files, readContent) {
   }
   const distinct = new Set(values);
   if (distinct.size > 1) {
-    return { error: `version fields disagree: ${details.join(", ")}`, version: null, hasFiles: files.length > 0 };
+    return { error: `version fields disagree: ${details.join(", ")}`, version: null, hasFiles: values.length > 0 };
   }
-  return { version: values[0] ?? null, error: null, hasFiles: files.length > 0 };
+  return { version: values[0] ?? null, error: null, hasFiles: values.length > 0 };
 }
 
 function snapshotAt(git, commit) {
@@ -287,11 +231,11 @@ function stagedSnapshot(git) {
   return snapshotFromFiles(files, (file) => showFile(git, `:0:${file}`));
 }
 
-function diffAgainstParent(git, commit) {
-  const result = git(
-    ["diff-tree", "--root", "--no-commit-id", "--no-renames", "--name-status", "-r", "-z", commit],
-    { allowFail: true },
-  );
+function diffAgainstParent(git, commit, parent) {
+  const args = parent
+    ? ["diff-tree", "--no-commit-id", "--no-renames", "--name-status", "-r", "-z", parent, commit]
+    : ["diff-tree", "--root", "--no-commit-id", "--no-renames", "--name-status", "-r", "-z", commit];
+  const result = git(args, { allowFail: true });
   if (result.status !== 0) {
     const detail = (result.stderr || result.stdout || "").trim();
     return { error: detail || "git diff-tree failed", entries: [] };
@@ -326,6 +270,8 @@ function assessFileChange({
   const added = previous == null && current != null;
   const parsedPrevious = previous == null ? null : parseVersionContent(previous, rule);
   const parsedCurrent = current == null ? null : parseVersionContent(current, rule);
+  if (added && parsedCurrent?.skipped === true) return;
+  if (deleted && parsedPrevious?.skipped === true) return;
   const delta = !deleted && !added && previous != null
     ? versionDelta(previous, current, rule)
     : {
@@ -390,12 +336,12 @@ export function checkCommitVersionChange(cwd, sha) {
   const issues = [];
   if (parents.length === 0 && !releaseVersion) return { changedVersionFiles, issues };
 
-  const diff = diffAgainstParent(git, commit);
+  const parent = parents[0] ?? null;
+  const diff = diffAgainstParent(git, commit, parent);
   if (diff.error) {
     pushIssue(issues, null, `${commit.slice(0, 7)}: ${diff.error}`, "snapshot");
     return { changedVersionFiles, issues };
   }
-  const parent = parents[0] ?? null;
   const parentSnapshot = parent ? snapshotAt(git, parent) : { version: null, error: null, hasFiles: false };
   const label = commit.slice(0, 7);
   for (const entry of diff.entries) {
@@ -517,20 +463,6 @@ function resolveCommit(git, ref) {
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
-function detectMainBranch(git, preferred) {
-  if (preferred) return preferred;
-  const remote = git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], { allowFail: true });
-  if (remote.status === 0) return remote.stdout.trim().replace(/^origin\//, "");
-  for (const branch of ["main", "master"]) {
-    if (git(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], { allowFail: true }).status === 0) {
-      return branch;
-    }
-  }
-  const current = git(["symbolic-ref", "--quiet", "--short", "HEAD"], { allowFail: true });
-  if (current.status === 0) return current.stdout.trim();
-  return "main";
-}
-
 function mainRefs(git, branch) {
   const refs = [];
   if (git(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], { allowFail: true }).status === 0) {
@@ -576,7 +508,7 @@ export function checkTag(cwd, tag, { mainBranch: mainBranchName } = {}) {
   else if (snapshot.version !== version) {
     add(`tag ${tag} does not match version fields (${snapshot.version ?? "none"})`, { commit });
   }
-  const branch = detectMainBranch(git, mainBranchName);
+  const branch = detectMainBranch(cwd, { preferred: mainBranchName });
   const refs = mainRefs(git, branch);
   if (refs.length === 0) {
     add(`cannot find ${branch} to verify tag ancestry`, { commit, severity: "warn" });
@@ -711,7 +643,7 @@ export function runChecks({
     for (const issue of change.issues) add(issue.rule, issue.message, commit);
     const subject = git(["log", "-1", "--format=%s", commit], { allowFail: true }).stdout.trim();
     const releaseVersion = isReleaseSubject(subject);
-    if (releaseVersion && change.issues.length === 0) released = releaseVersion;
+    if (!released && releaseVersion && change.issues.length === 0) released = releaseVersion;
   }
   if (range.baseCommit && range.headCommit && range.baseCommit !== range.headCommit) {
     const before = snapshotAt(git, range.baseCommit);

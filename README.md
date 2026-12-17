@@ -70,7 +70,7 @@ npx strict-git-repo init ./my-app
 | `.githooks/strict-git-repo-agent-guard`, `.claude/settings.json` | Optional Claude Code `PreToolUse` Bash hooks to stop hook bypasses and direct pushes to `main`. Added only with `--claude-hooks`. |
 | `.github/workflows/git-guard.yml` | Optional GitHub Actions PR check workflow, added only when you pass `--github-ci`. |
 
-Commit these files on a branch and merge them back. Pass `--force` to replace an existing unmanaged hook or workflow.
+Commit these files on a branch and merge them back. Pass `--force` to replace an existing unmanaged hook or workflow, or to replace an existing local `core.hooksPath` that points somewhere else (for example `.husky/_`); without `--force`, `init` reports the current value as a conflict and leaves it untouched.
 
 </details>
 
@@ -126,6 +126,9 @@ The skill lives in [`skills/strict-git-repo/SKILL.md`](skills/strict-git-repo/SK
 > - GitHub Free private repos have no server-side Rulesets. Local and agent hooks do the work there, and `doctor` says so directly.
 > - Version tracking covers `json`, `toml` (`pyproject.toml` / `Cargo.toml`), and `plain` (`VERSION`, `skills/*/VERSION`).
 > - Requires Node 18+ and Git (`gh` is optional for the remote section of `doctor`). `release` never pushes; inspect the commit and tag, then push when ready.
+> - Versions are three-part `MAJOR.MINOR.PATCH`. Pre-release or build suffixes are not accepted in version fields, and `agent-guard` blocks manually creating or moving `v*` tags (including pre-release names) so releases always go through `release`.
+> - The Claude Code `PreToolUse` guard evaluates `git` commands after unwrapping `env -S`/`--split-string`, sub-shells, `$(...)`/backticks, `eval`, and Git config/alias overrides (`GIT_CONFIG_*`, `-c alias.*`, `--config-env=alias.*`), and blocks `git push` deletes of the main branch. It is a heuristic, not a full shell parser.
+> - If the guard cannot read or parse its stdin payload, or hits an internal error, it fails open (`exit 0`) so an agent terminal is never wedged; a malformed command can therefore slip through.
 
 ## License
 

@@ -7,18 +7,17 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { hasGitIdentity } from "./guard-checks.mjs";
+import { gitAt as git, hasGitIdentity } from "./git.mjs";
 import {
+  AGENTS_BEGIN,
+  AGENTS_END,
   renderAgentsBlock,
   renderClaudeSettings,
   renderCiWorkflow,
   renderHookShim,
 } from "./guard-template.mjs";
 
-const AGENTS_BEGIN = "<!-- strict-git-repo:begin -->";
-const AGENTS_END = "<!-- strict-git-repo:end -->";
 const HOOK_MODE = 0o755;
 const GIT_HOOKS = ["pre-commit", "commit-msg", "pre-push"];
 export const INITIAL_COMMIT_MESSAGE = "chore: initialize repository";
@@ -30,19 +29,6 @@ function pathExists(target) {
   } catch {
     return false;
   }
-}
-
-function git(target, args, { allowFail = false } = {}) {
-  const result = spawnSync("git", args, { cwd: target, encoding: "utf8" });
-  if (result.error) {
-    if (allowFail) return { status: 1, stdout: "", stderr: result.error.message };
-    throw new Error(`git ${args.join(" ")}: ${result.error.message}`);
-  }
-  if (result.status !== 0 && !allowFail) {
-    const detail = (result.stderr || result.stdout || "").trim();
-    throw new Error(`git ${args.join(" ")} failed${detail ? `: ${detail}` : ""}`);
-  }
-  return result;
 }
 
 function isDirectoryPath(target) {
@@ -213,12 +199,22 @@ function planSettings(target) {
   return { path: relative, status: existing.content === content ? "unchanged" : "update", content };
 }
 
-function planHooksPath(target, repo) {
+function planHooksPath(target, repo, force = false) {
   const action = { type: "config", key: "core.hooksPath", value: ".githooks", path: "core.hooksPath" };
   if (!repo?.isRepository) return { ...action, status: "new" };
   const current = git(target, ["config", "--local", "--get", "core.hooksPath"], { allowFail: true });
   const value = current.status === 0 ? current.stdout.trim() : "";
-  return { ...action, status: value === ".githooks" ? "unchanged" : "update" };
+  if (value === ".githooks") return { ...action, status: "unchanged" };
+  if (value) {
+    if (force) return { ...action, status: "update", current: value };
+    return {
+      ...action,
+      status: "conflict",
+      current: value,
+      message: `core.hooksPath is currently "${value}" (expected ".githooks")`,
+    };
+  }
+  return { ...action, status: "update" };
 }
 
 function initGitRepository(target, branch) {
@@ -319,7 +315,7 @@ export function planInit({
       { force: replace, managed: isManagedWorkflow },
     ));
   }
-  actions.push(planHooksPath(pre.target, pre.repo));
+  actions.push(planHooksPath(pre.target, pre.repo, replace));
   const commitAction = planInitialCommit(pre.target, pre.repo, actions, commit);
   if (commitAction) actions.push(commitAction);
   return {
@@ -355,8 +351,11 @@ function applyAction(plan, action) {
 export function init(options = {}) {
   const plan = planInit(options);
   if (plan.conflicts.length > 0) {
+    const details = plan.actions
+      .filter((action) => action.status === "conflict")
+      .map((action) => action.message ?? action.path);
     const error = new Error(
-      `existing files differ: ${plan.conflicts.join(", ")}; pass --force to replace them`,
+      `existing files differ: ${details.join(", ")}; pass --force to replace them`,
     );
     error.code = "conflicts";
     error.conflicts = plan.conflicts;

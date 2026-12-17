@@ -28,7 +28,7 @@ anything. It reports:
   access it reports `SKIP` or `INFO` instead of failing.
 
 Useful flags: `--commits N`, `--since <ref>`, `--branch`, `--json`, `--offline`,
-`--strict`. Older pre-release issues that predate a clean latest release are
+`--strict`. Older issues that predate a clean latest release are
 reported as `WARN` instead of a blocking `FAIL`, and `--since <ref>` scopes the
 audit to commits and tags after a baseline ref.
 Exit code is 0 unless `--strict` is passed and a check fails.
@@ -90,3 +90,5 @@ npx strict-git-repo release patch|minor|major
 section from Conventional Commits (disable with `--no-changelog`), commits
 `chore(release): vX.Y.Z`, and creates an annotated tag. It never pushes. Use
 `--dry-run` to preview; push the commit and tag yourself after review.
+Versions are always three-part `MAJOR.MINOR.PATCH`; do not hand-create
+pre-release tags such as `v1.0.0-rc.1`.

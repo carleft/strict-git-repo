@@ -29,6 +29,8 @@ doctor options:
   --strict                exit 1 when a check fails
 
 init writes a small solo workflow and sets git config core.hooksPath .githooks.
+If core.hooksPath already points somewhere else, init reports the current value
+as a conflict; pass --force to replace it.
 If the target directory does not exist or is not a Git repository yet, init
 creates the directory and runs git init -b <branch>. On a repository with no
 commits yet, init commits the scaffold files when git user.name and user.email
@@ -47,7 +49,7 @@ init options:
   --github-ci             add a GitHub Actions pull_request workflow (.github/workflows/git-guard.yml)
   --no-commit             skip creating the initial commit on a new repository
   --dry-run               show the plan without writing
-  --force                 replace a differing unmanaged hook or workflow
+  --force                 replace a differing unmanaged hook, workflow, or core.hooksPath
   --quick, --yes          apply detected defaults without prompts
 
 check options:
@@ -100,7 +102,10 @@ function valueAfter(flag, index) {
 
 function actionLabel(action) {
   if (action.type === "git-init") return `git init -b ${action.branch}`;
-  if (action.type === "config") return `git config ${action.key} ${action.value}`;
+  if (action.type === "config") {
+    const current = action.current ? ` (currently ${action.current})` : "";
+    return `git config ${action.key} ${action.value}${current}`;
+  }
   if (action.type === "git-commit") {
     const base = `git commit -m "${action.message}"`;
     return action.reason ? `${base} (${action.reason})` : base;
@@ -164,7 +169,10 @@ async function commandInit() {
   });
   printPlan(plan);
   if (plan.conflicts.length > 0) {
-    die(`existing files differ (${plan.conflicts.join(", ")}); pass --force to replace them`);
+    const details = plan.actions
+      .filter((action) => action.status === "conflict")
+      .map((action) => action.message ?? action.path);
+    die(`existing files differ: ${details.join(", ")}; pass --force to replace them`);
   }
   if (options.dryRun) {
     blank();
