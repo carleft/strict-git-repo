@@ -159,6 +159,6 @@ jobs:
         env:
           BASE_REF: \${{ github.base_ref }}
           PR_TITLE: \${{ github.event.pull_request.title }}
-        run: npx --yes strict-git-repo check --base "origin/$BASE_REF" --pr-title "$PR_TITLE"
+        run: npx --yes ${npmPackage()} check --base "origin/$BASE_REF" --pr-title "$PR_TITLE"
 `;
 }

@@ -1016,7 +1016,8 @@ run_cli "$ci_dir" init --yes --github-ci
 check_rc "init --github-ci exits 0" 0 "$rc"
 ci_file="$ci_dir/.github/workflows/git-guard.yml"
 if [[ -f "$ci_file" ]]; then ok "init --github-ci writes the workflow"; else bad "init --github-ci writes the workflow"; fi
-contains "workflow names the check" "npx --yes strict-git-repo check" "$(cat "$ci_file")"
+contains "workflow names the check" "npx --yes strict-git-repo@$(cut -d. -f1-2 <<<"$root_ver") check" "$(cat "$ci_file")"
+not_contains "workflow avoids an unpinned npx --yes" "npx --yes strict-git-repo check" "$(cat "$ci_file")"
 contains "workflow passes the base ref from env" 'origin/$BASE_REF' "$(cat "$ci_file")"
 contains "workflow passes the PR title from env" '"$PR_TITLE"' "$(cat "$ci_file")"
 contains "workflow stores the title in env" "PR_TITLE: \${{ github.event.pull_request.title }}" "$(cat "$ci_file")"
