@@ -33,6 +33,7 @@ function check(id, status, detail, extra = {}) {
 function fallback(detail) {
   return {
     examined: 0,
+    hasCommits: false,
     branch: null,
     checks: Object.keys(LABELS).map((id) => check(id, "INFO", detail)),
   };
@@ -346,6 +347,7 @@ export function auditHistory({ cwd = process.cwd(), branch = null, limit = 30, s
     if (head.status !== 0) {
       return {
         examined: 0,
+        hasCommits: false,
         branch: resolved.name,
         checks: [
           check("branchWorkflow", "INFO", "no commits yet"),
@@ -366,6 +368,7 @@ export function auditHistory({ cwd = process.cwd(), branch = null, limit = 30, s
     const dirty = onTrunk && porcelain.status === 0 && porcelain.stdout.trim() !== "";
     return {
       examined: commits.length,
+      hasCommits: true,
       branch: resolved.name,
       checks: [
         branchWorkflow({ commits, total, branch: resolved.name, trunk, dirty, since: sinceRef }),

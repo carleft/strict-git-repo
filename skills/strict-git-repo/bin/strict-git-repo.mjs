@@ -30,7 +30,9 @@ doctor options:
 
 init writes a small solo workflow and sets git config core.hooksPath .githooks.
 If the target directory does not exist or is not a Git repository yet, init
-creates the directory and runs git init -b <branch>:
+creates the directory and runs git init -b <branch>. On a repository with no
+commits yet, init commits the scaffold files when git user.name and user.email
+are configured:
   AGENTS.md                          one managed block; other content stays
   .githooks/pre-commit
   .githooks/commit-msg
@@ -43,6 +45,7 @@ init options:
   --branch <name>         main branch (default: remote default, main, or master)
   --claude-hooks          add Claude Code PreToolUse Bash hooks (.claude/settings.json)
   --github-ci             add a GitHub Actions pull_request workflow (.github/workflows/git-guard.yml)
+  --no-commit             skip creating the initial commit on a new repository
   --dry-run               show the plan without writing
   --force                 replace a differing unmanaged hook or workflow
   --quick, --yes          apply detected defaults without prompts
@@ -98,6 +101,10 @@ function valueAfter(flag, index) {
 function actionLabel(action) {
   if (action.type === "git-init") return `git init -b ${action.branch}`;
   if (action.type === "config") return `git config ${action.key} ${action.value}`;
+  if (action.type === "git-commit") {
+    const base = `git commit -m "${action.message}"`;
+    return action.reason ? `${base} (${action.reason})` : base;
+  }
   return action.path;
 }
 
@@ -125,6 +132,7 @@ function parseInitArgs(start) {
       index += 1;
     } else if (arg === "--claude-hooks") options.claudeHooks = true;
     else if (arg === "--github-ci") options.githubCi = true;
+    else if (arg === "--no-commit") options.commit = false;
     else if (arg === "--force") options.force = true;
     else if (arg === "--dry-run") options.dryRun = true;
     else if (arg === "-h" || arg === "--help") {
@@ -152,6 +160,7 @@ async function commandInit() {
     claudeHooks: options.claudeHooks === true,
     githubCi: options.githubCi === true,
     force: options.force === true,
+    commit: options.commit !== false,
   });
   printPlan(plan);
   if (plan.conflicts.length > 0) {
@@ -164,9 +173,10 @@ async function commandInit() {
   }
   if (isInteractive() && !options.quick) {
     blank();
+    const willCommit = plan.actions.some((action) => action.type === "git-commit" && action.status === "new");
     const message = plan.repo?.isRepository
-      ? "Write these files?"
-      : "Initialize Git repository and write these files?";
+      ? (willCommit ? "Write these files and create the initial commit?" : "Write these files?")
+      : (willCommit ? "Initialize Git repository, write these files, and create the initial commit?" : "Initialize Git repository and write these files?");
     const write = await confirm({ message, initial: true });
     if (!write) {
       console.log("cancelled; nothing was written");
@@ -179,6 +189,7 @@ async function commandInit() {
     claudeHooks: plan.claudeHooks,
     githubCi: plan.githubCi,
     force: options.force === true,
+    commit: options.commit !== false,
   });
   blank();
   success(
@@ -186,6 +197,11 @@ async function commandInit() {
       ? `initialized Git repository (${result.branch}) and set hooks path to .githooks`
       : "hooks path set to .githooks",
   );
+  if (result.initialCommitCreated) {
+    success(`created initial commit (${result.initialCommitMessage})`);
+  } else if (result.initialCommitSkippedReason) {
+    console.log(`  ${style.yellow("note")}      skipped initial commit (${result.initialCommitSkippedReason})`);
+  }
   blank();
   const doctor = runDoctor({ cwd: result.target, offline: true });
   return doctor.exitCode;

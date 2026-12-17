@@ -80,7 +80,7 @@ Commit these files on a branch and merge them back. Pass `--force` to replace an
 | Command | What it does | Common flags |
 | --- | --- | --- |
 | `doctor [dir]` | Read-only check of Git history, local/agent hooks, and remote protection | `--commits N`, `--since <ref>`, `--branch`, `--json`, `--offline`, `--strict` |
-| `init [dir]` | Create/initialize a local Git repo if needed, write workflow files, and run `doctor` | `--branch`, `--claude-hooks`, `--github-ci`, `--dry-run`, `--force`, `--yes` |
+| `init [dir]` | Create/initialize a local Git repo if needed, write workflow files, create an initial commit on empty repos, and run `doctor` | `--branch`, `--claude-hooks`, `--github-ci`, `--no-commit`, `--dry-run`, `--force`, `--yes` |
 | `release [bump]` | Bump version fields, update `CHANGELOG.md`, commit and tag `vX.Y.Z` (never pushes) | `patch\|minor\|major\|x.y.z`, `--dry-run`, `--no-changelog`, `--no-tag` |
 | `check` | Check commits, PR titles, version diffs, and tags before opening a PR | `--base <ref>`, `--range <a..b>`, `--pr-title`, `--tag`, `--json` |
 

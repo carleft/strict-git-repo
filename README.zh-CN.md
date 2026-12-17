@@ -80,7 +80,7 @@ npx strict-git-repo init ./my-app
 | 命令 | 作用 | 常用参数 |
 | --- | --- | --- |
 | `doctor [dir]` | 只读检查 Git 历史、本地/Agent 拦截与远端保护 | `--commits N`、`--since <ref>`、`--branch`、`--json`、`--offline`、`--strict` |
-| `init [dir]` | 非 Git 目录自动建目录并 `git init`，安装工作流配置并跑一次 `doctor` | `--branch`、`--claude-hooks`、`--github-ci`、`--dry-run`、`--force`、`--yes` |
+| `init [dir]` | 非 Git 目录自动建目录并 `git init`，安装工作流配置（空仓库自动生成首次提交）并跑一次 `doctor` | `--branch`、`--claude-hooks`、`--github-ci`、`--no-commit`、`--dry-run`、`--force`、`--yes` |
 | `release [bump]` | 同步更新版本号、写入 `CHANGELOG.md`、提交并打 `vX.Y.Z` 标签（不自动推送） | `patch\|minor\|major\|x.y.z`、`--dry-run`、`--no-changelog`、`--no-tag` |
 | `check` | 开 PR 前检查提交记录、PR 标题、版本改动和标签 | `--base <ref>`、`--range <a..b>`、`--pr-title`、`--tag`、`--json` |
 

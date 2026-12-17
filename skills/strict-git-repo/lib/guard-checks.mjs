@@ -21,6 +21,23 @@ export function gitAt(cwd, args, { allowFail = false, maxBuffer = 20 * 1024 * 10
   return result;
 }
 
+function gitConfigValue(cwd, key, { includeLocal = true } = {}) {
+  const scopes = includeLocal ? [[]] : [["--global"], ["--system"]];
+  for (const scope of scopes) {
+    const result = gitAt(cwd, ["config", ...scope, "--get", key], { allowFail: true });
+    if (result.status === 0 && result.stdout.trim()) return result.stdout.trim();
+  }
+  return "";
+}
+
+export function hasGitIdentity(cwd, { includeLocal = true } = {}) {
+  const authorName = process.env.GIT_AUTHOR_NAME?.trim() || gitConfigValue(cwd, "user.name", { includeLocal });
+  const authorEmail = process.env.GIT_AUTHOR_EMAIL?.trim() || gitConfigValue(cwd, "user.email", { includeLocal });
+  const committerName = process.env.GIT_COMMITTER_NAME?.trim() || gitConfigValue(cwd, "user.name", { includeLocal });
+  const committerEmail = process.env.GIT_COMMITTER_EMAIL?.trim() || gitConfigValue(cwd, "user.email", { includeLocal });
+  return Boolean(authorName && authorEmail && committerName && committerEmail);
+}
+
 function makeGit(cwd) {
   return (args, options) => gitAt(cwd, args, options);
 }

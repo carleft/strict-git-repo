@@ -43,16 +43,20 @@ npx strict-git-repo init [dir]
 `commit-msg`, and `pre-push`, and sets `core.hooksPath` to `.githooks`. If the
 target directory (current directory when omitted, or a relative/absolute `dir`)
 does not exist or is not a Git repository yet, `init` creates it and runs
-`git init -b <branch>` first. Pass `--claude-hooks` to also add Claude Code
-`PreToolUse` Bash hooks (`.githooks/strict-git-repo-agent-guard` and a merged
-`.claude/settings.json`). Pass `--github-ci` to also add
+`git init -b <branch>` first. On a repository with no commits yet, `init`
+stages only the scaffold files and creates an initial commit
+(`chore: initialize repository`) when git `user.name` and `user.email` are
+configured (pass `--no-commit` to skip). Pass `--claude-hooks` to also add
+Claude Code `PreToolUse` Bash hooks (`.githooks/strict-git-repo-agent-guard`
+and a merged `.claude/settings.json`). Pass `--github-ci` to also add
 `.github/workflows/git-guard.yml`.
 
 Preview with `--dry-run`. Use `--claude-hooks` if you use Claude Code,
 `--github-ci` for GitHub Actions PR checks, `--branch <name>` to choose the
-main branch, and `--force` only to replace a differing unmanaged hook or
-workflow. Then commit the scaffold on a short-lived branch and merge it back;
-do not commit directly on `main`.
+main branch, `--no-commit` to skip the initial commit on a new repository, and
+`--force` only to replace a differing unmanaged hook or workflow. On an
+existing repository that already has commits, commit the scaffold on a
+short-lived branch and merge it back; do not commit directly on `main`.
 
 ## 3. Follow the four rules
 
