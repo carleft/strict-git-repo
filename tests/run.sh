@@ -998,9 +998,11 @@ if [[ -e "$bad_json/AGENTS.md" ]]; then bad "failed settings init wrote AGENTS.m
 
 fresh_cwd="$WORK/init-fresh-cwd"
 mkdir -p "$fresh_cwd"
+printf 'SECRET=1\n' > "$fresh_cwd/.env"
 run_cli "$fresh_cwd" init --yes --dry-run
 check_rc "fresh cwd init --dry-run exits 0" 0 "$rc"
 contains "fresh cwd dry-run plans git init" "git init -b main" "$out"
+contains "fresh cwd dry-run plans initial commit" 'git commit -m "chore: initialize repository"' "$out"
 if [[ -e "$fresh_cwd/.git" || -e "$fresh_cwd/AGENTS.md" ]]; then
   bad "fresh cwd dry-run wrote files"
 else
@@ -1009,20 +1011,55 @@ fi
 run_cli "$fresh_cwd" init --yes
 check_rc "fresh cwd init --yes exits 0" 0 "$rc"
 contains "fresh cwd init reports git init and hooks path" "initialized Git repository (main) and set hooks path to .githooks" "$out"
+contains "fresh cwd init reports initial commit" "created initial commit (chore: initialize repository)" "$out"
 check "fresh cwd branch is main" "$(git -C "$fresh_cwd" symbolic-ref --short HEAD)" "main"
 check "fresh cwd hooksPath is .githooks" "$(git -C "$fresh_cwd" config --local --get core.hooksPath)" ".githooks"
+check "fresh cwd initial commit subject" "$(git -C "$fresh_cwd" log -1 --format=%s)" "chore: initialize repository"
+if git -C "$fresh_cwd" ls-tree -r --name-only HEAD | grep -qx '.env'; then
+  bad "fresh cwd initial commit staged unrelated .env"
+else
+  ok "fresh cwd initial commit leaves unrelated .env untracked"
+fi
 doctor_json "$fresh_cwd" --offline
 check_id "fresh cwd init satisfies agent instructions" agentInstructions PASS
 check_id "fresh cwd init satisfies local hooks" localHooks PASS
+check_id "fresh cwd init satisfies branch workflow" branchWorkflow PASS
 check "fresh cwd doctor next step is clear" "$(json_path "$WORK/doctor.json" nextStep)" "none."
-git -C "$fresh_cwd" add AGENTS.md .githooks
-run_in "$fresh_cwd" git commit -m "chore: initialize repository"
-check_rc "fresh cwd initial commit succeeds" 0 "$rc"
 printf 'extra\n' > "$fresh_cwd/notes.txt"
 git -C "$fresh_cwd" add notes.txt
 run_in "$fresh_cwd" git commit -m "feat: direct commit after bootstrap"
-check_rc "fresh cwd blocks direct commit on main after bootstrap" 1 "$rc"
+check_rc "fresh cwd blocks direct commit on main immediately after init" 1 "$rc"
 contains "fresh cwd direct commit names main" "do not commit directly on 'main'" "$out"
+
+no_commit_dir="$WORK/init-no-commit"
+mkdir -p "$no_commit_dir"
+run_cli "$no_commit_dir" init --yes --no-commit --claude-hooks --github-ci
+check_rc "init --no-commit exits 0" 0 "$rc"
+contains "init --no-commit shows skipped commit in plan" "skipped" "$out"
+not_contains "init --no-commit does not create initial commit" "created initial commit" "$out"
+if git -C "$no_commit_dir" rev-parse --verify -q HEAD >/dev/null 2>&1; then
+  bad "init --no-commit created a commit"
+else
+  ok "init --no-commit leaves repo without commits"
+fi
+doctor_json "$no_commit_dir" --offline
+check_id "no-commit repo branch workflow is info" branchWorkflow INFO
+contains "no-commit doctor next step suggests initial commit" 'git add AGENTS.md .githooks .claude/settings.json .github/workflows/git-guard.yml && git commit -m "chore: initialize repository"' "$(json_path "$WORK/doctor.json" nextStep)"
+
+no_ident_dir="$WORK/init-no-ident"
+mkdir -p "$no_ident_dir"
+out="$(cd "$no_ident_dir" && env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL node "$CLI" init --yes 2>&1)"
+rc=$?
+check_rc "init without git identity still exits 0" 0 "$rc"
+contains "init without git identity notes skipped commit" "skipped initial commit (git user.name and user.email are not configured)" "$out"
+if git -C "$no_ident_dir" rev-parse --verify -q HEAD >/dev/null 2>&1; then
+  bad "init without git identity created a commit"
+else
+  ok "init without git identity leaves repo without commits"
+fi
+out="$(cd "$no_ident_dir" && env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL node "$CLI" doctor --json --offline 2>&1)"
+save_doctor
+contains "doctor without git identity tells user to configure identity" "configure git user.name and user.email" "$(json_path "$WORK/doctor.json" nextStep)"
 
 run_cli "$WORK" init "fresh-rel/nested-app" --yes --branch master
 check_rc "relative path init creates dir and git repo" 0 "$rc"
@@ -1092,7 +1129,7 @@ for fallback in strict-git-repo npx; do
   printf '#!/bin/sh\necho "unexpected fallback: %s" >&2\nexit 99\n' "$fallback" > "$self_host_tools/$fallback"
   chmod +x "$self_host_tools/$fallback"
 done
-run_cli "$self_host_dir" init --yes --claude-hooks
+run_cli "$self_host_dir" init --yes --claude-hooks --no-commit
 check_rc "self-host init exits 0" 0 "$rc"
 printf 'seed\n' > "$self_host_dir/README"
 git -C "$self_host_dir" add README
@@ -1140,7 +1177,7 @@ not_contains "self-host agent guard skips fallback CLIs" "unexpected fallback" "
 # ---------------------------------------------------------------- real git hooks
 boot_dir="$WORK/hook-bootstrap"
 new_git_repo "$boot_dir"
-run_cli "$boot_dir" init --yes
+run_cli "$boot_dir" init --yes --no-commit
 printf 'hello\n' > "$boot_dir/README"
 git -C "$boot_dir" add README
 run_in "$boot_dir" git commit -m "feat: bootstrap"
@@ -1156,7 +1193,7 @@ git -C "$boot_dir" reset -q --hard
 
 msg_dir="$WORK/hook-msg"
 new_git_repo "$msg_dir"
-run_cli "$msg_dir" init --yes
+run_cli "$msg_dir" init --yes --no-commit
 printf 'base\n' > "$msg_dir/README"
 git -C "$msg_dir" add README
 run_in "$msg_dir" git commit -m "feat: bootstrap"
@@ -1176,7 +1213,7 @@ check "conventional commit lands" "$(git -C "$msg_dir" log -1 --format=%s)" "fea
 
 ver_dir="$WORK/hook-version"
 new_git_repo "$ver_dir"
-run_cli "$ver_dir" init --yes
+run_cli "$ver_dir" init --yes --no-commit
 write_versions "$ver_dir" 1.0.0
 git -C "$ver_dir" add -A
 run_in "$ver_dir" git commit -m "feat: bootstrap"
@@ -1208,9 +1245,7 @@ init_ver_dir="$WORK/hook-initial-version"
 mkdir -p "$init_ver_dir"
 run_cli "$init_ver_dir" init --yes
 check_rc "initial-version repo init exits 0" 0 "$rc"
-git -C "$init_ver_dir" add AGENTS.md .githooks
-run_in "$init_ver_dir" git commit -m "chore: initialize repository"
-check_rc "initial-version root commit without version files succeeds" 0 "$rc"
+check "initial-version root commit without version files succeeds" "$(git -C "$init_ver_dir" log -1 --format=%s)" "chore: initialize repository"
 git -C "$init_ver_dir" switch -q -c feat/prompt-proxy
 
 cat > "$init_ver_dir/Cargo.toml" <<'EOF'
@@ -1333,8 +1368,6 @@ git -C "$init_ver_dir" reset -q --hard HEAD
 init_pkg_dir="$WORK/hook-initial-pkg"
 mkdir -p "$init_pkg_dir"
 run_cli "$init_pkg_dir" init --yes
-git -C "$init_pkg_dir" add AGENTS.md .githooks
-run_in "$init_pkg_dir" git commit -m "chore: initialize repository"
 git -C "$init_pkg_dir" switch -q -c feat/add-pkg
 write_package "$init_pkg_dir" 0.1.0
 git -C "$init_pkg_dir" add package.json
@@ -1358,8 +1391,6 @@ check_id "doctor version hygiene passes on single-parent initial package.json" v
 init_rel_plain="$WORK/hook-initial-release-plain"
 mkdir -p "$init_rel_plain"
 run_cli "$init_rel_plain" init --yes
-git -C "$init_rel_plain" add AGENTS.md .githooks
-run_in "$init_rel_plain" git commit -m "chore: initialize repository"
 run_cli "$init_rel_plain" release patch
 check_rc "release patch from versionless repo creates VERSION" 0 "$rc"
 check "versionless release writes 0.0.1 to VERSION" "$(tr -d '[:space:]' < "$init_rel_plain/VERSION")" 0.0.1
@@ -1372,7 +1403,7 @@ check_id "doctor release tags pass after versionless plain release" releaseTags 
 
 merge_dir="$WORK/hook-merge"
 new_git_repo "$merge_dir"
-run_cli "$merge_dir" init --yes
+run_cli "$merge_dir" init --yes --no-commit
 write_package "$merge_dir" 1.0.0
 printf 'base\n' > "$merge_dir/README"
 git -C "$merge_dir" add -A
@@ -1402,7 +1433,7 @@ git -C "$merge_dir" merge --abort >/dev/null
 
 rel_msg_dir="$WORK/hook-release-msg"
 new_git_repo "$rel_msg_dir"
-run_cli "$rel_msg_dir" init --yes
+run_cli "$rel_msg_dir" init --yes --no-commit
 write_versions "$rel_msg_dir" 1.0.0
 git -C "$rel_msg_dir" add -A
 run_in "$rel_msg_dir" git commit -m "feat: bootstrap"
@@ -1424,7 +1455,7 @@ push_dir="$WORK/hook-push"
 push_remote="$WORK/push-remote.git"
 new_git_repo "$push_dir"
 git init -q --bare -b main "$push_remote"
-run_cli "$push_dir" init --yes
+run_cli "$push_dir" init --yes --no-commit
 write_versions "$push_dir" 1.0.0
 printf 'hello\n' > "$push_dir/README"
 git -C "$push_dir" add -A
@@ -1476,7 +1507,7 @@ fi
 # ---------------------------------------------------------------- agent guard
 agent_dir="$WORK/agent-guard"
 new_git_repo "$agent_dir"
-run_cli "$agent_dir" init --yes --claude-hooks
+run_cli "$agent_dir" init --yes --claude-hooks --no-commit
 printf 'agent\n' > "$agent_dir/README"
 git -C "$agent_dir" add README
 run_in "$agent_dir" git commit -m "feat: bootstrap"
@@ -1618,7 +1649,7 @@ check "check --tag --json reports ok" "$tag_json" ok
 # ---------------------------------------------------------------- release and changelog
 release_dir="$WORK/release"
 new_git_repo "$release_dir"
-run_cli "$release_dir" init --yes
+run_cli "$release_dir" init --yes --no-commit
 write_versions "$release_dir" 1.0.0
 cat > "$release_dir/CHANGELOG.md" <<'EOF'
 # Changelog
@@ -1750,7 +1781,7 @@ git -C "$release_dir" switch -q main
 
 dup_dir="$WORK/release-dup"
 new_git_repo "$dup_dir"
-run_cli "$dup_dir" init --yes
+run_cli "$dup_dir" init --yes --no-commit
 write_versions "$dup_dir" 1.0.0
 cat > "$dup_dir/CHANGELOG.md" <<'EOF'
 # Changelog
@@ -1775,7 +1806,7 @@ check "duplicate heading leaves the tree clean" "$(git -C "$dup_dir" status --po
 
 no_log_dir="$WORK/release-no-log"
 new_git_repo "$no_log_dir"
-run_cli "$no_log_dir" init --yes
+run_cli "$no_log_dir" init --yes --no-commit
 write_versions "$no_log_dir" 1.0.0
 git -C "$no_log_dir" add -A
 run_in "$no_log_dir" git commit -m "feat: initial app"
@@ -1792,7 +1823,7 @@ fi
 
 no_tag_dir="$WORK/release-no-tag"
 new_git_repo "$no_tag_dir"
-run_cli "$no_tag_dir" init --yes
+run_cli "$no_tag_dir" init --yes --no-commit
 write_versions "$no_tag_dir" 1.0.0
 git -C "$no_tag_dir" add -A
 run_in "$no_tag_dir" git commit -m "feat: initial app"

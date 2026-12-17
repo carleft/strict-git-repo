@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { hasGitIdentity } from "./guard-checks.mjs";
 import {
   renderAgentsBlock,
   renderClaudeSettings,
@@ -20,6 +21,7 @@ const AGENTS_BEGIN = "<!-- strict-git-repo:begin -->";
 const AGENTS_END = "<!-- strict-git-repo:end -->";
 const HOOK_MODE = 0o755;
 const GIT_HOOKS = ["pre-commit", "commit-msg", "pre-push"];
+export const INITIAL_COMMIT_MESSAGE = "chore: initialize repository";
 
 function pathExists(target) {
   try {
@@ -234,12 +236,45 @@ function validateBranch(target, branch) {
   }
 }
 
+function planInitialCommit(target, repo, actions, commit) {
+  if (repo?.hasCommits) return null;
+  const files = actions.filter((action) => !action.type).map((action) => action.path);
+  if (commit === false) {
+    return {
+      type: "git-commit",
+      message: INITIAL_COMMIT_MESSAGE,
+      files,
+      status: "skipped",
+      reason: "--no-commit",
+    };
+  }
+  const configCwd = pathExists(target) && isDirectoryPath(target)
+    ? target
+    : (findExistingAncestor(target) || process.cwd());
+  if (!hasGitIdentity(configCwd, { includeLocal: Boolean(repo?.isRepository) })) {
+    return {
+      type: "git-commit",
+      message: INITIAL_COMMIT_MESSAGE,
+      files,
+      status: "skipped",
+      reason: "git user.name and user.email are not configured",
+    };
+  }
+  return {
+    type: "git-commit",
+    message: INITIAL_COMMIT_MESSAGE,
+    files,
+    status: "new",
+  };
+}
+
 export function planInit({
   target,
   branch,
   claudeHooks = false,
   githubCi = false,
   force = false,
+  commit = true,
 } = {}) {
   if (!target) throw new Error("init target is required");
   const pre = preflight(target);
@@ -285,6 +320,8 @@ export function planInit({
     ));
   }
   actions.push(planHooksPath(pre.target, pre.repo));
+  const commitAction = planInitialCommit(pre.target, pre.repo, actions, commit);
+  if (commitAction) actions.push(commitAction);
   return {
     target: pre.target,
     branch: resolvedBranch,
@@ -297,7 +334,13 @@ export function planInit({
 }
 
 function applyAction(plan, action) {
-  if (action.type === "git-init" || action.type === "config" || action.status === "unchanged" || action.status === "conflict") {
+  if (
+    action.type === "git-init"
+    || action.type === "config"
+    || action.type === "git-commit"
+    || action.status === "unchanged"
+    || action.status === "conflict"
+  ) {
     if (action.mode && action.status === "unchanged") {
       chmodSync(path.join(plan.target, action.path), action.mode);
     }
@@ -326,6 +369,9 @@ export function init(options = {}) {
       actions: plan.actions,
       gitInitialized: false,
       hooksPathConfigured: false,
+      initialCommitCreated: false,
+      initialCommitMessage: null,
+      initialCommitSkippedReason: null,
       conflicts: plan.conflicts,
     };
   }
@@ -338,12 +384,40 @@ export function init(options = {}) {
   }
   for (const action of plan.actions) applyAction(plan, action);
   git(plan.target, ["config", "core.hooksPath", ".githooks"]);
+
+  let initialCommitCreated = false;
+  let initialCommitMessage = null;
+  let initialCommitSkippedReason = null;
+  const commitAction = plan.actions.find((action) => action.type === "git-commit");
+  if (commitAction) {
+    if (commitAction.status === "new" && commitAction.files?.length > 0) {
+      git(plan.target, ["add", "--", ...commitAction.files]);
+      const committed = git(
+        plan.target,
+        ["commit", "-m", commitAction.message, "--", ...commitAction.files],
+        { allowFail: true },
+      );
+      if (committed.status === 0) {
+        initialCommitCreated = true;
+        initialCommitMessage = commitAction.message;
+      } else {
+        const detail = (committed.stderr || committed.stdout || "").trim().split("\n")[0];
+        initialCommitSkippedReason = detail || "git commit failed";
+      }
+    } else if (commitAction.status === "skipped" && commitAction.reason !== "--no-commit") {
+      initialCommitSkippedReason = commitAction.reason;
+    }
+  }
+
   return {
     target: plan.target,
     branch: plan.branch,
     actions: plan.actions,
     gitInitialized,
     hooksPathConfigured: true,
+    initialCommitCreated,
+    initialCommitMessage,
+    initialCommitSkippedReason,
     conflicts: plan.conflicts,
   };
 }

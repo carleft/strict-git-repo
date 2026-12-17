@@ -1,5 +1,6 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
-import { gitAt } from "./guard-checks.mjs";
+import { gitAt, hasGitIdentity } from "./guard-checks.mjs";
 import { auditHistory } from "./doctor/history.mjs";
 import { auditLocal } from "./doctor/local.mjs";
 import { auditRemote } from "./doctor/remote.mjs";
@@ -40,7 +41,20 @@ function byId(checks) {
   return Object.fromEntries(checks.map((item) => [item.id, item]));
 }
 
-function nextStep(checks) {
+function initialCommitFiles(cwd, items) {
+  const top = git(cwd, ["rev-parse", "--show-toplevel"]);
+  const root = top.status === 0 && top.stdout.trim() ? top.stdout.trim() : cwd;
+  const files = ["AGENTS.md", ".githooks"];
+  if (items.agentToolGuard?.status === "PASS" && existsSync(path.join(root, ".claude/settings.json"))) {
+    files.push(".claude/settings.json");
+  }
+  if (existsSync(path.join(root, ".github/workflows/git-guard.yml"))) {
+    files.push(".github/workflows/git-guard.yml");
+  }
+  return files;
+}
+
+function nextStep(checks, { cwd = process.cwd(), hasCommits = true, hasIdentity = true } = {}) {
   const items = byId(checks);
   const missingCore = ["agentInstructions", "localHooks"]
     .filter((id) => items[id]?.status === "MISS");
@@ -49,6 +63,13 @@ function nextStep(checks) {
   }
   if (items.agentToolGuard?.status === "MISS") {
     return "run `npx strict-git-repo init --claude-hooks` to add Claude Code Bash hooks.";
+  }
+  if (!hasCommits) {
+    const files = initialCommitFiles(cwd, items).join(" ");
+    const commitCmd = `git add ${files} && git commit -m "chore: initialize repository"`;
+    return hasIdentity
+      ? `create the initial commit: \`${commitCmd}\`.`
+      : `configure git user.name and user.email, then create the initial commit: \`${commitCmd}\`.`;
   }
   const guardrailsActive = ["agentInstructions", "localHooks"]
     .every((id) => items[id]?.status === "PASS")
@@ -161,7 +182,7 @@ export function runDoctor({
       offline: Boolean(offline),
       groups,
       summary,
-      nextStep: nextStep(checks),
+      nextStep: nextStep(checks, { cwd, hasCommits: history.hasCommits !== false, hasIdentity: hasGitIdentity(cwd) }),
       exitCode: strict && summary.fail > 0 ? 1 : 0,
     };
     return emit(report, json);
