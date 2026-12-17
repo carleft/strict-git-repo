@@ -2,6 +2,12 @@
 
 <!-- releases -->
 
+## v0.4.5 (2026-12-17)
+
+### Features
+
+- **init**: create initial commit for empty repositories (`8673445`)
+
 ## v0.4.4 (2026-12-16)
 
 ### Fixes
