@@ -1,21 +1,10 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { CONVENTIONAL as CONVENTIONAL_SUBJECT } from "./guard-checks.mjs";
+import { gitAt as git } from "./git.mjs";
 
 const TAG_PATTERN = "v[0-9]*.[0-9]*.[0-9]*";
 const RELEASE_SUBJECT = /^chore\(release\):/;
-const CONVENTIONAL_SUBJECT =
-  /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(?:\(([^)]+)\))?(!)?: (.+)$/;
-
-function git(cwd, args, { allowFail = false } = {}) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
-  if (result.error) throw new Error(`git ${args.join(" ")}: ${result.error.message}`);
-  if (result.status !== 0 && !allowFail) {
-    const detail = (result.stderr || result.stdout || "").trim();
-    throw new Error(`git ${args.join(" ")} failed${detail ? `: ${detail}` : ""}`);
-  }
-  return result;
-}
 
 function normalizeVersion(version) {
   return String(version ?? "").trim().replace(/^v/i, "");

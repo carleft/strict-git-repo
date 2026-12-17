@@ -12,7 +12,7 @@ export const VERSION_RULES = [
   { path: "package.json", type: "json", pointers: [["version"]] },
   { path: "package-lock.json", type: "json", pointers: [["version"], ["packages", "", "version"]] },
   { path: "pyproject.toml", type: "toml", section: "project" },
-  { path: "Cargo.toml", type: "toml", section: "package" },
+  { path: "Cargo.toml", type: "toml", section: "package", fallbackSection: "workspace.package" },
 ];
 
 export function ruleForPath(file) {
@@ -170,43 +170,205 @@ function replaceJsonValues(content, pointers, version) {
   return output;
 }
 
-function tomlSection(content, section) {
+function scanTomlLine(line, state) {
+  let { arrayDepth, multi } = state;
+  let index = 0;
+  while (index < line.length) {
+    if (multi) {
+      const quote = multi[0];
+      if (quote === '"' && line[index] === "\\") {
+        index += 2;
+        continue;
+      }
+      if (line[index] === quote) {
+        let run = 1;
+        while (line[index + run] === quote) run += 1;
+        if (run >= 3) {
+          multi = null;
+          index += run;
+          continue;
+        }
+        index += run;
+        continue;
+      }
+      index += 1;
+      continue;
+    }
+    const char = line[index];
+    if (char === "#") break;
+    if (char === '"' || char === "'") {
+      if (line.slice(index, index + 3) === char.repeat(3)) {
+        multi = char.repeat(3);
+        index += 3;
+        continue;
+      }
+      index += 1;
+      while (index < line.length) {
+        if (char === '"' && line[index] === "\\") {
+          index += 2;
+          continue;
+        }
+        if (line[index] === char) {
+          index += 1;
+          break;
+        }
+        index += 1;
+      }
+      continue;
+    }
+    if (char === "[") {
+      arrayDepth += 1;
+      index += 1;
+      continue;
+    }
+    if (char === "]") {
+      if (arrayDepth > 0) arrayDepth -= 1;
+      index += 1;
+      continue;
+    }
+    index += 1;
+  }
+  return { arrayDepth, multi };
+}
+
+export function tomlSection(content, section) {
   const lines = content.split(/\r?\n/);
-  const header = new RegExp(`^\\s*\\[${section.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\]\\s*(?:#.*)?$`);
-  const start = lines.findIndex((line) => header.test(line));
+  const escaped = section.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const header = new RegExp(`^\\s*\\[${escaped}\\]\\s*(?:#.*)?$`);
+  let state = { arrayDepth: 0, multi: null };
+  let start = -1;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const topLevel = !state.multi && state.arrayDepth === 0;
+    if (topLevel && /^\s*\[/.test(line)) {
+      if (header.test(line)) {
+        start = index;
+        break;
+      }
+      continue;
+    }
+    state = scanTomlLine(line, state);
+  }
   if (start === -1) throw new Error(`cannot find [${section}]`);
   let end = lines.length;
   for (let index = start + 1; index < lines.length; index += 1) {
-    if (/^\s*\[/.test(lines[index])) {
+    const line = lines[index];
+    const topLevel = !state.multi && state.arrayDepth === 0;
+    if (topLevel && /^\s*\[/.test(line)) {
       end = index;
       break;
     }
+    state = scanTomlLine(line, state);
   }
   return { lines, start, end };
 }
 
-function parseTomlVersion(content, section) {
-  const { lines, start, end } = tomlSection(content, section);
-  const line = lines.slice(start + 1, end).find((candidate) => /^\s*version\s*=/.test(candidate));
-  if (!line) throw new Error(`cannot find version in [${section}]`);
-  const match = line.match(/^\s*version\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$/);
-  if (!match) throw new Error(`version in [${section}] is not a quoted string`);
-  const value = match[1] ?? match[2];
-  if (!isVersion(value)) throw new Error(`version in [${section}] is not MAJOR.MINOR.PATCH`);
-  return value;
+const TOML_LITERAL_VERSION = /^(\s*version\s*=\s*)(?:"([^"]*)"|'([^']*)')(\s*(?:#.*)?)$/;
+const TOML_INHERITED_VERSION = [
+  /^\s*version\s*\.\s*workspace\s*=\s*true\s*(?:#.*)?$/,
+  /^\s*version\s*=\s*\{[^}]*\bworkspace\s*=\s*true\b[^}]*\}\s*(?:#.*)?$/,
+];
+const TOML_VERSION_DECL = /^\s*version\s*(?:=|\.)/;
+
+function findTomlVersion(content, rule) {
+  const sections = [];
+  if (rule.section) sections.push(rule.section);
+  if (rule.fallbackSection && rule.fallbackSection !== rule.section) sections.push(rule.fallbackSection);
+  let inherited = null;
+  let sawAnySection = false;
+  let sawWorkspaceSection = false;
+  for (const section of sections) {
+    let parsed;
+    try {
+      parsed = tomlSection(content, section);
+    } catch {
+      continue;
+    }
+    sawAnySection = true;
+    if (section === "workspace" || section === "workspace.package") sawWorkspaceSection = true;
+    const { lines, start, end } = parsed;
+    let sectionInherited = null;
+    for (let index = start + 1; index < end; index += 1) {
+      const line = lines[index];
+      if (TOML_INHERITED_VERSION.some((pattern) => pattern.test(line))) {
+        sectionInherited = { kind: "inherited", section, lineIndex: index, lines };
+        break;
+      }
+      const match = line.match(TOML_LITERAL_VERSION);
+      if (match) {
+        return {
+          kind: "literal",
+          section,
+          lineIndex: index,
+          match,
+          value: match[2] ?? match[3],
+          lines,
+        };
+      }
+      if (TOML_VERSION_DECL.test(line)) {
+        return { kind: "unsupported", section, lineIndex: index, line, lines };
+      }
+    }
+    if (sectionInherited) {
+      if (section === rule.section) inherited = sectionInherited;
+      else return sectionInherited;
+      continue;
+    }
+  }
+  if (inherited) return inherited;
+  if (!sawAnySection) {
+    try {
+      tomlSection(content, "workspace");
+      sawWorkspaceSection = true;
+    } catch {
+      // Not a workspace manifest either.
+    }
+    if (sawWorkspaceSection) return { kind: "inherited" };
+    return { kind: "missing-section" };
+  }
+  if (sawWorkspaceSection) return { kind: "inherited" };
+  return { kind: "missing" };
 }
 
-function replaceTomlVersion(content, section, version) {
-  const { lines, start, end } = tomlSection(content, section);
-  for (let index = start + 1; index < end; index += 1) {
-    if (!/^\s*version\s*=/.test(lines[index])) continue;
-    const match = lines[index].match(/^(\s*version\s*=\s*)(?:"[^"]+"|'[^']+')(\s*(?:#.*)?)$/);
-    if (!match) throw new Error(`version in [${section}] is not a quoted string`);
-    lines[index] = `${match[1]}"${version}"${match[2]}`;
+function parseTomlVersion(content, rule) {
+  const found = findTomlVersion(content, rule);
+  if (found.kind === "literal") {
+    if (!isVersion(found.value)) throw new Error(`version in [${found.section}] is not MAJOR.MINOR.PATCH`);
+    return found.value;
+  }
+  if (found.kind === "inherited") return null;
+  if (found.kind === "unsupported") throw new Error(`version in [${found.section}] is not a quoted string`);
+  if (found.kind === "missing") throw new Error(`cannot find version in [${rule.section}]`);
+  throw new Error(`cannot find [${rule.section}]`);
+}
+
+function replaceTomlVersion(content, rule, version) {
+  const found = findTomlVersion(content, rule);
+  if (found.kind === "literal") {
+    const lines = [...found.lines];
+    lines[found.lineIndex] = `${found.match[1]}"${version}"${found.match[4]}`;
     const eol = content.includes("\r\n") ? "\r\n" : "\n";
     return lines.join(eol);
   }
-  throw new Error(`cannot find version in [${section}]`);
+  if (found.kind === "inherited") return content;
+  if (found.kind === "unsupported") throw new Error(`version in [${found.section}] is not a quoted string`);
+  if (found.kind === "missing") throw new Error(`cannot find version in [${rule.section}]`);
+  throw new Error(`cannot find [${rule.section}]`);
+}
+
+export function normalizeTomlVersion(content, rule) {
+  const found = findTomlVersion(content, rule);
+  if (found.kind === "literal") {
+    const lines = [...found.lines];
+    lines[found.lineIndex] = `${found.match[1]}<version>${found.match[4]}`;
+    const eol = content.includes("\r\n") ? "\r\n" : "\n";
+    return lines.join(eol);
+  }
+  if (found.kind === "inherited" || found.kind === "missing" || found.kind === "missing-section") {
+    return content;
+  }
+  if (found.kind === "unsupported") throw new Error(`version in [${found.section}] is not a quoted string`);
+  return content;
 }
 
 export function readVersionFromContent(content, rule) {
@@ -216,7 +378,7 @@ export function readVersionFromContent(content, rule) {
     return value;
   }
   if (rule.type === "json") return parseJsonValues(content, rule.pointers ?? [["version"]]);
-  if (rule.type === "toml") return parseTomlVersion(content, rule.section);
+  if (rule.type === "toml") return parseTomlVersion(content, rule);
   throw new Error(`unsupported version adapter: ${rule.type}`);
 }
 
@@ -224,7 +386,7 @@ export function replaceVersionInContent(content, rule, version) {
   if (!isVersion(version)) throw new Error(`version must be MAJOR.MINOR.PATCH; got ${version}`);
   if (rule.type === "plain") return `${version}\n`;
   if (rule.type === "json") return replaceJsonValues(content, rule.pointers ?? [["version"]], version);
-  if (rule.type === "toml") return replaceTomlVersion(content, rule.section, version);
+  if (rule.type === "toml") return replaceTomlVersion(content, rule, version);
   throw new Error(`unsupported version adapter: ${rule.type}`);
 }
 
@@ -241,7 +403,16 @@ function skillVersionFiles(root) {
 export function collectVersionRules(root) {
   const rules = [];
   for (const rule of VERSION_RULES) {
-    if (existsSync(path.join(root, rule.path))) rules.push({ ...rule });
+    if (!existsSync(path.join(root, rule.path))) continue;
+    if (rule.path === "Cargo.toml") {
+      const content = readFileSync(path.join(root, rule.path), "utf8");
+      try {
+        if (findTomlVersion(content, rule).kind === "inherited") continue;
+      } catch {
+        // Keep the rule so the snapshot reports the parse error.
+      }
+    }
+    rules.push({ ...rule });
   }
   for (const rule of skillVersionFiles(root)) {
     if (!rules.some((existing) => existing.path === rule.path)) rules.push(rule);
@@ -262,6 +433,7 @@ export function readVersionSnapshot(root) {
     }
     try {
       const value = readVersionFromContent(content, rule);
+      if (value == null) continue;
       values.push(value);
       details.push(`${rule.path}=${value}`);
     } catch (error) {
@@ -298,7 +470,9 @@ export function compareVersions(left, right) {
 
 export function bumpVersion(current, bump) {
   if (isVersion(bump)) return bump;
-  if (!["patch", "minor", "major"].includes(bump)) throw new Error("bump must be patch, minor, major, or x.y.z");
+  if (!["patch", "minor", "major"].includes(bump)) {
+    throw new Error("bump must be patch, minor, major, or MAJOR.MINOR.PATCH (pre-release versions are not supported)");
+  }
   const [major, minor, patch] = (current ?? "0.0.0").split(".").map(BigInt);
   if (bump === "patch") return `${major}.${minor}.${patch + 1n}`;
   if (bump === "minor") return `${major}.${minor + 1n}.0`;

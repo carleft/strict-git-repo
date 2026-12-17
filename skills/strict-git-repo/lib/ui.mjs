@@ -22,8 +22,6 @@ export const style = {
   yellow: (text) => sgr([33], text),
   bold: (text) => sgr([1], text),
   heading: (text) => sgr([1, 36], text),
-  inverse: (text) => sgr([7], text),
-  badge: (text) => sgr([46, 30], ` ${text} `),
 };
 
 export const sym = {
@@ -36,30 +34,8 @@ export const sym = {
   error: "■",
 };
 
-const LOGO = [
-  " ███████╗████████╗██████╗ ██╗ ██████╗████████╗",
-  " ██╔════╝╚══██╔══╝██╔══██╗██║██╔════╝╚══██╔══╝",
-  " ███████╗   ██║   ██████╔╝██║██║        ██║",
-  " ╚════██║   ██║   ██╔══██╗██║██║        ██║",
-  " ███████║   ██║   ██║  ██║██║╚██████╗   ██║",
-  " ╚══════╝   ╚═╝   ╚═╝  ╚═╝╚═╝ ╚═════╝   ╚═╝",
-].join("\n");
-
 export function isInteractive() {
   return Boolean(process.stdin.isTTY && process.stdout.isTTY);
-}
-
-export function clearScreen() {
-  if (useCursor) process.stdout.write("\x1b[2J\x1b[H");
-}
-
-export function intro(title, version, tagline) {
-  const width = process.stdout.columns || 80;
-  console.log(style.cyan(width >= 60 ? LOGO : `  ${title}`));
-  console.log();
-  console.log(`  ${style.badge(title)} ${style.dim(`v${version}`)}`);
-  if (tagline) console.log(`  ${style.dim(tagline)}`);
-  console.log(style.gray(sym.bar));
 }
 
 export function section(label) {
@@ -76,12 +52,6 @@ export function kv(label, value) {
 
 export function blank() {
   console.log(style.gray(sym.bar));
-}
-
-export function outro(message) {
-  console.log(style.gray(sym.bar));
-  console.log(`${style.gray(sym.end)}  ${message}`);
-  console.log();
 }
 
 export function error(message) {

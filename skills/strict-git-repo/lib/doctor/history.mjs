@@ -4,12 +4,12 @@ import { compareVersions } from "../version-files.mjs";
 import {
   checkCommitVersionChange,
   checkTag,
-  gitAt,
   isConventionalSubject,
   isReleaseSubject,
   readVersion,
   versionRule,
 } from "../guard-checks.mjs";
+import { detectMainBranch, makeGit } from "../git.mjs";
 
 const LABELS = {
   branchWorkflow: "branch workflow",
@@ -17,14 +17,6 @@ const LABELS = {
   versionHygiene: "version hygiene",
   releaseTags: "release tags",
 };
-
-function git(cwd, args) {
-  try {
-    return gitAt(cwd, args, { allowFail: true });
-  } catch (error) {
-    return { status: 1, stdout: "", stderr: error.message };
-  }
-}
 
 function check(id, status, detail, extra = {}) {
   return { id, label: LABELS[id], status, detail, ...extra };
@@ -40,37 +32,30 @@ function fallback(detail) {
 }
 
 function toplevel(cwd) {
-  const result = git(cwd, ["rev-parse", "--show-toplevel"]);
+  const git = makeGit(cwd, { allowFail: true });
+  const result = git(["rev-parse", "--show-toplevel"]);
   return result.status === 0 ? result.stdout.trim() : cwd;
 }
 
-function defaultBranch(cwd) {
-  const remote = git(cwd, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
-  if (remote.status === 0) return remote.stdout.trim().replace(/^origin\//, "");
-  for (const branch of ["main", "master"]) {
-    if (git(cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).status === 0) return branch;
-  }
-  const current = git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
-  return current.status === 0 ? current.stdout.trim() : "main";
-}
-
 function resolveRev(cwd, branch) {
+  const git = makeGit(cwd, { allowFail: true });
   if (branch) {
-    if (git(cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).status === 0) {
+    if (git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).status === 0) {
       return { rev: branch, name: branch, found: true };
     }
-    if (git(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`]).status === 0) {
+    if (git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`]).status === 0) {
       return { rev: `origin/${branch}`, name: branch, found: true };
     }
   }
-  const current = git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+  const current = git(["symbolic-ref", "--quiet", "--short", "HEAD"]);
   if (current.status === 0) return { rev: "HEAD", name: current.stdout.trim(), found: false };
   return { rev: "HEAD", name: "HEAD", found: false, detached: true };
 }
 
 function loadCommits(cwd, rev, limit) {
   if (limit === 0) return [];
-  const result = git(cwd, ["log", "--first-parent", "-n", String(limit), "--format=%H%x1f%s%x1f%P", rev]);
+  const git = makeGit(cwd, { allowFail: true });
+  const result = git(["log", "--first-parent", "-n", String(limit), "--format=%H%x1f%s%x1f%P", rev]);
   if (result.status !== 0) return null;
   return result.stdout.split("\n").filter(Boolean).map((line) => {
     const [sha, subject = "", parents = ""] = line.split("\x1f");
@@ -148,7 +133,8 @@ function commitMessages(commits, since = null) {
 }
 
 function trackedVersionFiles(root) {
-  const listed = git(root, ["ls-files", "-z"]);
+  const git = makeGit(root, { allowFail: true });
+  const listed = git(["ls-files", "-z"]);
   if (listed.status !== 0) return [];
   return listed.stdout.split("\0").filter((file) => file && versionRule(file));
 }
@@ -163,7 +149,9 @@ function worktreeVersions(root, files) {
       return { error: `${file}: cannot read (${error.message})` };
     }
     try {
-      details.push(`${file}=${readVersion(content, versionRule(file))}`);
+      const value = readVersion(content, versionRule(file));
+      if (value == null) continue;
+      details.push(`${file}=${value}`);
     } catch (error) {
       return { error: `${file}: ${error.message}` };
     }
@@ -268,12 +256,13 @@ function tagSpan(tags) {
 }
 
 function releaseTags(cwd, branch, { sinceSha = null, since = null } = {}) {
-  const listed = git(cwd, ["tag", "-l", "v*", "--format=%(refname:short)"]);
+  const git = makeGit(cwd, { allowFail: true });
+  const listed = git(["tag", "-l", "v*", "--format=%(refname:short)"]);
   if (listed.status !== 0) return check("releaseTags", "INFO", "no v* tags yet");
   let tags = listed.stdout.split("\n").map((line) => line.trim())
     .filter((tag) => /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(tag));
   if (sinceSha) {
-    tags = tags.filter((tag) => git(cwd, [
+    tags = tags.filter((tag) => git([
       "merge-base",
       "--is-ancestor",
       sinceSha,
@@ -331,19 +320,20 @@ export function auditHistory({ cwd = process.cwd(), branch = null, limit = 30, s
   const safeLimit = Number.isFinite(limit) && limit >= 0 ? Math.floor(limit) : 30;
   const sinceRef = typeof since === "string" && since.trim() ? since.trim() : null;
   try {
-    const inside = git(cwd, ["rev-parse", "--is-inside-work-tree"]);
+    const git = makeGit(cwd, { allowFail: true });
+    const inside = git(["rev-parse", "--is-inside-work-tree"]);
     if (inside.status !== 0 || inside.stdout.trim() !== "true") return fallback("not a git repository");
     const root = toplevel(cwd);
-    const trunkName = defaultBranch(root);
+    const trunkName = detectMainBranch(root);
     const targetName = branch || trunkName;
     const resolved = resolveRev(root, targetName);
     let sinceSha = null;
     if (sinceRef) {
-      const base = git(root, ["rev-parse", "--verify", "--quiet", `${sinceRef}^{commit}`]);
+      const base = git(["rev-parse", "--verify", "--quiet", `${sinceRef}^{commit}`]);
       if (base.status !== 0) return { error: `unknown --since ref: ${sinceRef}` };
       sinceSha = base.stdout.trim();
     }
-    const head = git(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+    const head = git(["rev-parse", "--verify", "--quiet", "HEAD"]);
     if (head.status !== 0) {
       return {
         examined: 0,
@@ -359,12 +349,12 @@ export function auditHistory({ cwd = process.cwd(), branch = null, limit = 30, s
     }
     const commits = loadCommits(root, sinceSha ? `${sinceSha}..${resolved.rev}` : resolved.rev, safeLimit);
     if (commits == null) return fallback(`cannot read commits on ${resolved.name}`);
-    const count = git(root, ["rev-list", "--count", resolved.rev]);
+    const count = git(["rev-list", "--count", resolved.rev]);
     const total = count.status === 0 ? Number(count.stdout.trim()) || commits.length : commits.length;
     const trunk = resolved.found && resolved.name === trunkName;
-    const current = git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    const current = git(["symbolic-ref", "--quiet", "--short", "HEAD"]);
     const onTrunk = trunk && current.status === 0 && current.stdout.trim() === resolved.name;
-    const porcelain = git(root, ["status", "--porcelain", "--untracked-files=no"]);
+    const porcelain = git(["status", "--porcelain", "--untracked-files=no"]);
     const dirty = onTrunk && porcelain.status === 0 && porcelain.stdout.trim() !== "";
     return {
       examined: commits.length,

@@ -1,40 +1,23 @@
 import { readFileSync } from "node:fs";
 import {
+  RELEASE_EXTRA_FILES,
   checkStagedVersionChanges,
   checkTag,
-  gitAt,
   isConventionalSubject,
   isReleaseSubject,
   readVersion,
   versionRule,
 } from "./guard-checks.mjs";
+import { detectMainBranch, makeGit, parseNameStatus } from "./git.mjs";
 import { compareVersions } from "./version-files.mjs";
 import { runAgentGuard } from "./agent-guard.mjs";
-import { mainBranch as detectMainBranch } from "./doctor.mjs";
 
 const ZERO = /^0+$/;
 const RELEASE_ENV = /^(1|true|yes)$/i;
 const VERSION_TAG = /^refs\/tags\/(v\d+\.\d+\.\d+)$/;
-const RELEASE_EXTRA_FILES = new Set(["CHANGELOG.md"]);
 
 function blocked(rule, message) {
   return { ok: false, exitCode: 1, rule, message };
-}
-
-function makeGit(cwd) {
-  return (args, options) => gitAt(cwd, args, { allowFail: true, ...options });
-}
-
-function parseNameStatus(text) {
-  const parts = text.split("\0");
-  const entries = [];
-  for (let index = 0; index + 1 < parts.length; index += 2) {
-    const status = parts[index];
-    const file = parts[index + 1];
-    if (!status || !file) continue;
-    entries.push({ status, file });
-  }
-  return entries;
 }
 
 function versionFilesInList(text) {
@@ -49,6 +32,7 @@ function readVersionSet(git, files, readContent) {
     if (content == null) return { version: null, error: `cannot read ${file}` };
     try {
       const value = readVersion(content, versionRule(file));
+      if (value == null) continue;
       values.push(value);
       details.push(`${file}=${value}`);
     } catch (error) {
@@ -94,7 +78,7 @@ export function runPreCommit({
   mainBranch: mainOverride = null,
   env = process.env,
 } = {}) {
-  const git = makeGit(cwd);
+  const git = makeGit(cwd, { allowFail: true });
   const main = mainOverride || detectMainBranch(cwd);
   const isRelease = RELEASE_ENV.test(String(env?.STRICT_GIT_REPO_RELEASE ?? ""));
 
@@ -154,7 +138,7 @@ export function runCommitMsg({
   env = process.env,
 } = {}) {
   void env;
-  const git = makeGit(cwd);
+  const git = makeGit(cwd, { allowFail: true });
   const subject = subjectOf(readCommitMessage(msgFile, message));
   if (!subject) {
     return blocked(
@@ -254,7 +238,7 @@ export function runPrePush({
   }
   if (typeof input !== "string" || input.trim() === "") return { ok: true, exitCode: 0 };
 
-  const git = makeGit(cwd);
+  const git = makeGit(cwd, { allowFail: true });
   const main = mainOverride || detectMainBranch(cwd);
 
   for (const line of input.split(/\r?\n/)) {

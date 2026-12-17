@@ -1,32 +1,20 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { gitAt, hasGitIdentity } from "./guard-checks.mjs";
+import { detectMainBranch, gitAt, hasGitIdentity } from "./git.mjs";
 import { auditHistory } from "./doctor/history.mjs";
 import { auditLocal } from "./doctor/local.mjs";
 import { auditRemote } from "./doctor/remote.mjs";
 import { error, printDoctorReport } from "./ui.mjs";
 
-function git(cwd, args) {
-  return gitAt(cwd, args, { allowFail: true });
-}
-
 export function repoSlug(cwd) {
-  const remote = git(cwd, ["remote", "get-url", "origin"]);
+  const remote = gitAt(cwd, ["remote", "get-url", "origin"], { allowFail: true });
   if (remote.status !== 0) return null;
   const url = remote.stdout.trim().replace(/\/+$/, "");
   const match = url.match(/github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?$/);
   return match ? `${match[1]}/${match[2]}` : null;
 }
 
-export function mainBranch(cwd) {
-  const remote = git(cwd, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
-  if (remote.status === 0) return remote.stdout.trim().replace(/^origin\//, "");
-  for (const branch of ["main", "master"]) {
-    if (git(cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).status === 0) return branch;
-  }
-  const current = git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
-  return current.status === 0 ? current.stdout.trim() : "main";
-}
+export const mainBranch = detectMainBranch;
 
 function summarize(checks) {
   const summary = { pass: 0, warn: 0, fail: 0, miss: 0, info: 0, skip: 0 };
@@ -42,7 +30,7 @@ function byId(checks) {
 }
 
 function initialCommitFiles(cwd, items) {
-  const top = git(cwd, ["rev-parse", "--show-toplevel"]);
+  const top = gitAt(cwd, ["rev-parse", "--show-toplevel"], { allowFail: true });
   const root = top.status === 0 && top.stdout.trim() ? top.stdout.trim() : cwd;
   const files = ["AGENTS.md", ".githooks"];
   if (items.agentToolGuard?.status === "PASS" && existsSync(path.join(root, ".claude/settings.json"))) {
@@ -105,7 +93,7 @@ function nextStep(checks, { cwd = process.cwd(), hasCommits = true, hasIdentity 
 
 function repoName(cwd) {
   try {
-    const top = git(cwd, ["rev-parse", "--show-toplevel"]);
+    const top = gitAt(cwd, ["rev-parse", "--show-toplevel"], { allowFail: true });
     if (top.status === 0) return path.basename(top.stdout.trim());
   } catch {
     // Fall through to the directory name.
@@ -132,7 +120,7 @@ export function runDoctor({
   const limit = Number.isFinite(commits) && commits >= 0 ? Math.floor(commits) : 30;
   let inside = false;
   try {
-    const probe = git(cwd, ["rev-parse", "--is-inside-work-tree"]);
+    const probe = gitAt(cwd, ["rev-parse", "--is-inside-work-tree"], { allowFail: true });
     inside = probe.status === 0 && probe.stdout.trim() === "true";
   } catch (error) {
     return emit({

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
-import { gitAt } from "../guard-checks.mjs";
+import { makeGit } from "../git.mjs";
 
 const LABELS = {
   agentInstructions: "agent instructions",
@@ -9,30 +9,24 @@ const LABELS = {
 };
 
 const HOOKS = ["pre-commit", "commit-msg", "pre-push"];
+const MANAGED_BLOCK = /<!--\s*strict-git-repo:begin\s*-->/;
 const GUIDANCE = [
-  /<!--\s*strict-git-repo:begin\s*-->/,
   /conventional commits?/i,
   /chore\(release\)/i,
   /commit directly/i,
   /\bversion fields?\b/i,
   /core\.hooksPath/i,
-  /do not (?:hand-)?edit/i,
 ];
-
-function git(cwd, args) {
-  try {
-    return gitAt(cwd, args, { allowFail: true });
-  } catch (error) {
-    return { status: 1, stdout: "", stderr: error.message };
-  }
-}
+const NEGATED_GUIDANCE =
+  /(?:do not|don't|never|avoid|stop)\s+(?:use|follow|enforce|require)\b[^.\n]{0,60}(?:conventional commits?|chore\(release\))/i;
 
 function check(id, status, detail) {
   return { id, label: LABELS[id], status, detail };
 }
 
 function toplevel(cwd) {
-  const result = git(cwd, ["rev-parse", "--show-toplevel"]);
+  const git = makeGit(cwd, { allowFail: true });
+  const result = git(["rev-parse", "--show-toplevel"]);
   return result.status === 0 ? result.stdout.trim() : cwd;
 }
 
@@ -72,6 +66,12 @@ function listPhrase(names, singular, plural) {
   return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]} ${plural}`;
 }
 
+function guidanceHits(text) {
+  const sentences = text.split(/\n+|(?<=[.!?])\s+/).filter(Boolean);
+  const active = sentences.filter((sentence) => !NEGATED_GUIDANCE.test(sentence));
+  return GUIDANCE.filter((pattern) => active.some((sentence) => pattern.test(sentence))).length;
+}
+
 function agentInstructions(root) {
   const files = [];
   for (const name of ["AGENTS.md", "CLAUDE.md", ".cursorrules"]) {
@@ -88,10 +88,11 @@ function agentInstructions(root) {
   for (const file of files) {
     const text = readText(file);
     if (text == null) continue;
-    if (!GUIDANCE.some((pattern) => pattern.test(text))) continue;
+    const block = MANAGED_BLOCK.test(text);
+    if (!block && guidanceHits(text) < 2) continue;
     matched.push({
       name: rel(root, file),
-      block: /<!--\s*strict-git-repo:begin\s*-->/.test(text),
+      block,
     });
   }
   if (matched.length > 0) {
@@ -125,7 +126,8 @@ function hookFile(dir, name) {
 }
 
 function localHooks(root) {
-  const configured = git(root, ["config", "--get", "core.hooksPath"]);
+  const git = makeGit(root, { allowFail: true });
+  const configured = git(["config", "--get", "core.hooksPath"]);
   let dir = null;
   if (configured.status === 0 && configured.stdout.trim()) {
     const value = configured.stdout.trim();
@@ -134,7 +136,7 @@ function localHooks(root) {
       return check("localHooks", "MISS", "core.hooksPath is set but the directory is missing");
     }
   } else {
-    const hooks = git(root, ["rev-parse", "--git-path", "hooks"]);
+    const hooks = git(["rev-parse", "--git-path", "hooks"]);
     if (hooks.status !== 0) return check("localHooks", "MISS", "no pre-commit / commit-msg guard active");
     dir = path.resolve(root, hooks.stdout.trim());
   }
@@ -213,7 +215,8 @@ function agentToolGuard(root) {
 
 export function auditLocal({ cwd = process.cwd() } = {}) {
   try {
-    const inside = git(cwd, ["rev-parse", "--is-inside-work-tree"]);
+    const git = makeGit(cwd, { allowFail: true });
+    const inside = git(["rev-parse", "--is-inside-work-tree"]);
     const root = inside.status === 0 && inside.stdout.trim() === "true" ? toplevel(cwd) : cwd;
     return {
       checks: [
