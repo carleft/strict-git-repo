@@ -7,7 +7,7 @@
     "strict-git-repo": "skills/strict-git-repo/bin/strict-git-repo.mjs"
   },
   "scripts": {
-    "test": "node --test tests"
+    "test": "node --test"
   },
   "files": [
     "skills/strict-git-repo",
