@@ -14,7 +14,7 @@
 npx strict-git-repo doctor
 ```
 
-[快速检测](#check) · [为什么不用 husky？](#comparison) · [快速接入](#setup) · [命令速查](#commands) · [Agent Skill](#agent-skill) · [English](README.md)
+[快速检测](#check) · [为什么不用 husky？](#comparison) · [快速接入](#setup) · [命令速查](#commands) · [Agent 支持矩阵](#agent-support) · [Agent Skill](#agent-skill) · [English](README.md)
 
 </div>
 
@@ -37,7 +37,8 @@ npx strict-git-repo doctor
 | --- | --- | --- |
 | 直接在 `main` 上提交代码 | `AGENTS.md` 写了也容易忘 | 本地 `pre-commit` + `PreToolUse` 直接拦下，并提示 `git switch -c ...` |
 | 写功能时顺手改了 `package.json` 版本号 | `commitlint` 和 Rulesets 管不到字段级 diff | 只锁 `version` 字段必须走 `release`，改依赖正常放行 |
-| 加 `--no-verify` 或 `HUSKY=0` 跳过 hook | 本地 Git hook 直接失效 | Claude Code `PreToolUse` 在命令执行前就拦住 |
+| 加 `--no-verify` 或 `HUSKY=0` 跳过 hook | 本地 Git hook 直接失效 | Claude Code / Codex CLI / Cursor 原生命令拦截在命令执行前直接拦住 |
+| 误提交 `.env` 或私钥文件 | 依赖额外的密钥扫描或 `.gitignore` 习惯 | 零配置按文件名拦截 `.env` / `.env.*` 和私钥（`id_rsa`、`id_ed25519`、`*.pem`、`*.key`、`*.p12`、`*.pfx`），在 `pre-commit`、`check`、`doctor` 三处生效（放行删除、`.env.example`/`.sample`/`.template`/`.dist`/`.defaults` 和 `*.pub`/`*.crt`/`*.cer`） |
 | GitHub 免费版个人私有库 | 开不了服务端 Rulesets | 本地和 Agent 侧直接生效，`doctor` 会如实标注远端状态 |
 
 <a id="setup"></a>
@@ -53,12 +54,13 @@ npx strict-git-repo init ./my-app
 
 ![个人 AI Git 工作流：三层检查与自动发版](docs/assets/workflow-guardrails.svg)
 
-运行 `init` 会配好四条 GitHub Flow 规则。命令被拦下时会顺带打印 `Next step:` 提示，AI 照着改完重试就行：
+运行 `init` 会配好五条 GitHub Flow 与安全红线。命令被拦下时会顺带打印 `Next step:` 提示，AI 照着改完重试就行：
 
 1. 不在 `main` 上直接提交，先切分支；本地 hook 会拦住 `main` 直提交和强推。
 2. 用短分支开发（`feat/*`、`fix/*`、`docs/*`、`chore/*`、`refactor/*`），写完合回主干。
 3. 提交信息和 PR 标题遵循 Conventional Commits（`<type>(<scope>): <summary>`）。
 4. `VERSION`、`package.json`、`package-lock.json`、`pyproject.toml`、`Cargo.toml` 里的版本号和 `v*` 标签只通过 `release` 更新，同时拦住 `--no-verify`、`HUSKY=0`、改写 `core.hooksPath` 等绕过方式。
+5. 禁止提交 `.env` 与私钥文件：`.env` / `.env.*` 及常见私钥文件名（`id_rsa`、`id_ed25519`、`id_ecdsa`、`id_dsa`、`*.pem`、`*.key`、`*.p12`、`*.pfx`）会在 `pre-commit`、`check`、`doctor` 三处统一拦截，放行删除操作及模板/公钥文件（`.env.example`/`.sample`/`.template`/`.dist`/`.defaults`、`*.pub`/`*.crt`/`*.cer`、`*.example`/`.sample`/`.template`）。
 
 <details>
 <summary><strong>查看 <code>init</code> 写入的文件（可重复执行，支持 <code>--dry-run</code> 预览）</strong></summary>
@@ -136,7 +138,7 @@ Skill 文件在 [`skills/strict-git-repo/SKILL.md`](skills/strict-git-repo/SKILL
 > - 版本号追踪支持 `json`、`toml`（`pyproject.toml` / `Cargo.toml`）和 `plain`（`VERSION`、`skills/*/VERSION`）。
 > - 需要 Node 18+ 和 Git（`gh` 可选，仅用于 `doctor` 检查远端状态）。`release` 不会自动推送，请检查完提交和 tag 后手动推送。
 > - 版本号统一为三段式 `MAJOR.MINOR.PATCH`，不接受 pre-release / build 后缀；`agent-guard` 会拦截手工创建或移动 `v*` 标签（包括 pre-release 名称），发版一律走 `release`。
-> - Claude Code `PreToolUse` 拦截会先拆开 `env -S` / `--split-string`、子 shell、`$(...)` / 反引号、`eval`，以及 `GIT_CONFIG_*`、`-c alias.*`、`--config-env=alias.*` 等 Git 配置/别名绕过，并拦截删除主分支的 `git push`。这是启发式检查，不是完整 Shell 解析器。
+> - Agent 命令拦截（`agent-guard`，适配 Claude Code、Codex CLI 与 Cursor）会先拆开 `env -S` / `--split-string`、子 shell、`$(...)` / 反引号、`eval`，以及 `GIT_CONFIG_*`、`-c alias.*`、`--config-env=alias.*` 等 Git 配置/别名绕过，并拦截删除主分支的 `git push`。这是启发式检查，不是完整 Shell 解析器。
 > - 如果拦截器读不到或解析不了 stdin 输入，或内部异常，会 fail-open（`exit 0`），避免卡死 Agent 终端；因此畸形命令可能被放过。
 
 ## License
