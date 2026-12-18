@@ -67,7 +67,7 @@ npx strict-git-repo init ./my-app
 | --- | --- |
 | `AGENTS.md` | Adds one managed Git workflow block while keeping your own content. |
 | `.githooks/pre-commit`, `commit-msg`, `pre-push` | Thin shims that call the CLI, plus `git config core.hooksPath .githooks`. |
-| `.githooks/strict-git-repo-agent-guard`, `.claude/settings.json` | Optional Claude Code `PreToolUse` Bash hooks to stop hook bypasses and direct pushes to `main`. Added only with `--claude-hooks`. |
+| `.githooks/strict-git-repo-agent-guard`, `.claude/settings.json`, `.codex/hooks.json`, `.cursor/hooks.json` | Optional agent tool guard shim and hook configs to stop hook bypasses and direct pushes to `main`. Added with `--claude-hooks`, `--codex-hooks`, or `--cursor-hooks`. |
 | `.github/workflows/git-guard.yml` | Optional GitHub Actions PR check workflow, added only when you pass `--github-ci`. |
 
 Commit these files on a branch and merge them back. Pass `--force` to replace an existing unmanaged hook or workflow, or to replace an existing local `core.hooksPath` that points somewhere else (for example `.husky/_`); without `--force`, `init` reports the current value as a conflict and leaves it untouched.
@@ -80,7 +80,7 @@ Commit these files on a branch and merge them back. Pass `--force` to replace an
 | Command | What it does | Common flags |
 | --- | --- | --- |
 | `doctor [dir]` | Read-only check of Git history, local/agent hooks, and remote protection | `--commits N`, `--since <ref>`, `--branch`, `--json`, `--offline`, `--strict` |
-| `init [dir]` | Create/initialize a local Git repo if needed, write workflow files, create an initial commit on empty repos, and run `doctor` | `--branch`, `--claude-hooks`, `--github-ci`, `--no-commit`, `--dry-run`, `--force`, `--yes` |
+| `init [dir]` | Create/initialize a local Git repo if needed, write workflow files, create an initial commit on empty repos, and run `doctor` | `--branch`, `--claude-hooks`, `--codex-hooks`, `--cursor-hooks`, `--github-ci`, `--no-commit`, `--dry-run`, `--force`, `--yes` |
 | `release [bump]` | Bump version fields, update `CHANGELOG.md`, commit and tag `vX.Y.Z` (never pushes) | `patch\|minor\|major\|x.y.z`, `--dry-run`, `--no-changelog`, `--no-tag` |
 | `check` | Check commits, PR titles, version diffs, and tags before opening a PR | `--base <ref>`, `--range <a..b>`, `--pr-title`, `--tag`, `--json` |
 
@@ -107,6 +107,15 @@ npx strict-git-repo check --base origin/main
 `release` reads Conventional Commits since the last `v*` tag, groups them into **Breaking Changes**, **Features**, **Fixes**, and **Other** (skipping empty groups), and prepends `## vX.Y.Z (YYYY-MM-DD)` to `CHANGELOG.md`. Pass `--no-changelog` to skip it. It refuses to run on a dirty tree, a detached HEAD, a duplicate changelog heading, or a non-increasing version.
 
 </details>
+
+<a id="agent-support"></a>
+## Agent support
+
+| Agent | `init` flag | Config file | Notes |
+| --- | --- | --- | --- |
+| Claude Code | `--claude-hooks` | `.claude/settings.json` (`PreToolUse`) | Uses `$CLAUDE_PROJECT_DIR` to invoke `.githooks/strict-git-repo-agent-guard`. |
+| Codex CLI | `--codex-hooks` | `.codex/hooks.json` (`PreToolUse`) | Resolves repo root via `git rev-parse --show-toplevel`; on first load, trust project hooks in `/hooks`. |
+| Cursor | `--cursor-hooks` | `.cursor/hooks.json` (`beforeShellExecution`) | Reads project-level `.cursor/hooks.json` and returns JSON `permission: "deny"` on block. |
 
 <a id="agent-skill"></a>
 ## Agent Skill

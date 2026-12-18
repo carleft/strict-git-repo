@@ -67,7 +67,7 @@ npx strict-git-repo init ./my-app
 | --- | --- |
 | `AGENTS.md` | 写入一段 Git 规范区块，你原来写的内容原样保留。 |
 | `.githooks/pre-commit`、`commit-msg`、`pre-push` | 轻量转发脚本调用 CLI，并设置 `git config core.hooksPath .githooks`。 |
-| `.githooks/strict-git-repo-agent-guard`、`.claude/settings.json` | 可选的 Claude Code `PreToolUse` Bash 拦截，挡住绕过 hook 和直推 `main`，只有传 `--claude-hooks` 时才生成。 |
+| `.githooks/strict-git-repo-agent-guard`、`.claude/settings.json`、`.codex/hooks.json`、`.cursor/hooks.json` | 可选的 Agent 命令拦截转发脚本与配置，挡住绕过 hook 和直推 `main`，按 `--claude-hooks`、`--codex-hooks`、`--cursor-hooks` 生成。 |
 | `.github/workflows/git-guard.yml` | 可选的 GitHub Actions PR 检查 workflow，只有传 `--github-ci` 时才生成。 |
 
 把这些文件提交到短分支再合回主干即可。如果仓库里已有同名自定义脚本，传 `--force` 可覆盖；如果本地 `core.hooksPath` 已指向其他目录（例如 `.husky/_`），也要显式传 `--force` 才会改写，否则 `init` 会把它报成冲突并保留原值。
@@ -80,7 +80,7 @@ npx strict-git-repo init ./my-app
 | 命令 | 作用 | 常用参数 |
 | --- | --- | --- |
 | `doctor [dir]` | 只读检查 Git 历史、本地/Agent 拦截与远端保护 | `--commits N`、`--since <ref>`、`--branch`、`--json`、`--offline`、`--strict` |
-| `init [dir]` | 非 Git 目录自动建目录并 `git init`，安装工作流配置（空仓库自动生成首次提交）并跑一次 `doctor` | `--branch`、`--claude-hooks`、`--github-ci`、`--no-commit`、`--dry-run`、`--force`、`--yes` |
+| `init [dir]` | 非 Git 目录自动建目录并 `git init`，安装工作流配置（空仓库自动生成首次提交）并跑一次 `doctor` | `--branch`、`--claude-hooks`、`--codex-hooks`、`--cursor-hooks`、`--github-ci`、`--no-commit`、`--dry-run`、`--force`、`--yes` |
 | `release [bump]` | 同步更新版本号、写入 `CHANGELOG.md`、提交并打 `vX.Y.Z` 标签（不自动推送） | `patch\|minor\|major\|x.y.z`、`--dry-run`、`--no-changelog`、`--no-tag` |
 | `check` | 开 PR 前检查提交记录、PR 标题、版本改动和标签 | `--base <ref>`、`--range <a..b>`、`--pr-title`、`--tag`、`--json` |
 
@@ -107,6 +107,15 @@ npx strict-git-repo check --base origin/main
 `release` 会读取上一个 `v*` 标签之后的 Conventional Commits，按 **Breaking Changes**、**Features**、**Fixes**、**Other** 分组（空分组自动省略），在 `CHANGELOG.md` 顶部写入 `## vX.Y.Z (YYYY-MM-DD)`；传 `--no-changelog` 可跳过。工作区有未提交改动、处于 detached HEAD、版本标题重复或版本号没有递增时都会拒绝执行。
 
 </details>
+
+<a id="agent-support"></a>
+## Agent 支持矩阵
+
+| Agent | `init` 参数 | 配置文件 | 说明 |
+| --- | --- | --- | --- |
+| Claude Code | `--claude-hooks` | `.claude/settings.json`（`PreToolUse`） | 通过 `$CLAUDE_PROJECT_DIR` 调用 `.githooks/strict-git-repo-agent-guard`。 |
+| Codex CLI | `--codex-hooks` | `.codex/hooks.json`（`PreToolUse`） | 通过 `git rev-parse --show-toplevel` 定位仓库根目录；首次加载项目 hook 需在 `/hooks` 中确认信任。 |
+| Cursor | `--cursor-hooks` | `.cursor/hooks.json`（`beforeShellExecution`） | 读取项目级 `.cursor/hooks.json`，拦截时向 `stdout` 返回 JSON `permission: "deny"`。 |
 
 <a id="agent-skill"></a>
 ## Agent Skill

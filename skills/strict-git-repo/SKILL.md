@@ -23,7 +23,9 @@ anything. It reports:
 - Git history: direct commits on `main`, Conventional Commit coverage,
   hand-edited version fields, and release-tag alignment.
 - Local and agent guardrails: instructions in `AGENTS.md` / `CLAUDE.md`,
-  `core.hooksPath`, and a Claude Code `PreToolUse` Bash guard.
+  `core.hooksPath`, agent command guards (`.claude/settings.json`,
+  `.codex/hooks.json`, `.cursor/hooks.json`), and tracked `.env` / private-key
+  files.
 - Remote GitHub protection when available. Without `gh`, a remote, or network
   access it reports `SKIP` or `INFO` instead of failing.
 
@@ -46,12 +48,15 @@ does not exist or is not a Git repository yet, `init` creates it and runs
 `git init -b <branch>` first. On a repository with no commits yet, `init`
 stages only the scaffold files and creates an initial commit
 (`chore: initialize repository`) when git `user.name` and `user.email` are
-configured (pass `--no-commit` to skip). Pass `--claude-hooks` to also add
-Claude Code `PreToolUse` Bash hooks (`.githooks/strict-git-repo-agent-guard`
-and a merged `.claude/settings.json`). Pass `--github-ci` to also add
+configured (pass `--no-commit` to skip). Pass `--claude-hooks`, `--codex-hooks`,
+or `--cursor-hooks` to also add agent tool guards
+(`.githooks/strict-git-repo-agent-guard` plus `.claude/settings.json`,
+`.codex/hooks.json`, or `.cursor/hooks.json`). Pass `--github-ci` to also add
 `.github/workflows/git-guard.yml`.
 
-Preview with `--dry-run`. Use `--claude-hooks` if you use Claude Code,
+Preview with `--dry-run`. Use `--claude-hooks`, `--codex-hooks`, or
+`--cursor-hooks` for your coding agent (Codex requires trusting project hooks in
+`/hooks` on first load; Cursor reads project-level `.cursor/hooks.json`),
 `--github-ci` for GitHub Actions PR checks, `--branch <name>` to choose the
 main branch, `--no-commit` to skip the initial commit on a new repository, and
 `--force` only to replace a differing unmanaged hook or workflow. On an

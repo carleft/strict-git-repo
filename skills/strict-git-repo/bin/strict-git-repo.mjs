@@ -39,13 +39,17 @@ are configured:
   .githooks/pre-commit
   .githooks/commit-msg
   .githooks/pre-push
-  .githooks/strict-git-repo-agent-guard   only with --claude-hooks
+  .githooks/strict-git-repo-agent-guard   with --claude-hooks, --codex-hooks, or --cursor-hooks
   .claude/settings.json                   merged; only with --claude-hooks
+  .codex/hooks.json                       merged; only with --codex-hooks
+  .cursor/hooks.json                      merged; only with --cursor-hooks
   .github/workflows/git-guard.yml         only with --github-ci
 
 init options:
   --branch <name>         main branch (default: remote default, main, or master)
   --claude-hooks          add Claude Code PreToolUse Bash hooks (.claude/settings.json)
+  --codex-hooks           add Codex CLI PreToolUse Bash hooks (.codex/hooks.json)
+  --cursor-hooks          add Cursor beforeShellExecution hooks (.cursor/hooks.json)
   --github-ci             add a GitHub Actions pull_request workflow (.github/workflows/git-guard.yml)
   --no-commit             skip creating the initial commit on a new repository
   --dry-run               show the plan without writing
@@ -118,6 +122,8 @@ function printPlan(plan) {
   kv("target", plan.target);
   kv("branch", plan.branch);
   kv("claude hooks", plan.claudeHooks ? "on" : "off");
+  kv("codex hooks", plan.codexHooks ? "on" : "off");
+  kv("cursor hooks", plan.cursorHooks ? "on" : "off");
   kv("github ci", plan.githubCi ? "on" : "off");
   blank();
   for (const action of plan.actions) {
@@ -136,6 +142,8 @@ function parseInitArgs(start) {
       options.branch = valueAfter(arg, index);
       index += 1;
     } else if (arg === "--claude-hooks") options.claudeHooks = true;
+    else if (arg === "--codex-hooks") options.codexHooks = true;
+    else if (arg === "--cursor-hooks") options.cursorHooks = true;
     else if (arg === "--github-ci") options.githubCi = true;
     else if (arg === "--no-commit") options.commit = false;
     else if (arg === "--force") options.force = true;
@@ -163,6 +171,8 @@ async function commandInit() {
     target: defaults.target,
     branch: options.branch ?? defaults.branch,
     claudeHooks: options.claudeHooks === true,
+    codexHooks: options.codexHooks === true,
+    cursorHooks: options.cursorHooks === true,
     githubCi: options.githubCi === true,
     force: options.force === true,
     commit: options.commit !== false,
@@ -195,6 +205,8 @@ async function commandInit() {
     target: defaults.target,
     branch: plan.branch,
     claudeHooks: plan.claudeHooks,
+    codexHooks: plan.codexHooks,
+    cursorHooks: plan.cursorHooks,
     githubCi: plan.githubCi,
     force: options.force === true,
     commit: options.commit !== false,

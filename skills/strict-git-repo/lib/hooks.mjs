@@ -9,6 +9,7 @@ import {
   versionRule,
 } from "./guard-checks.mjs";
 import { detectMainBranch, makeGit, parseNameStatus } from "./git.mjs";
+import { isSensitiveFile } from "./sensitive-files.mjs";
 import { compareVersions } from "./version-files.mjs";
 import { runAgentGuard } from "./agent-guard.mjs";
 
@@ -73,6 +74,17 @@ function isMergeInProgress(git) {
   return git(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).status === 0;
 }
 
+function stagedSensitiveFiles(git) {
+  const diff = git(["diff", "--cached", "--name-status", "--no-renames", "-z"]);
+  if (diff.status !== 0) return [];
+  const hits = [];
+  for (const entry of parseNameStatus(diff.stdout)) {
+    if (entry.status === "D") continue;
+    if (isSensitiveFile(entry.file)) hits.push(entry.file);
+  }
+  return hits;
+}
+
 export function runPreCommit({
   cwd = process.cwd(),
   mainBranch: mainOverride = null,
@@ -81,6 +93,15 @@ export function runPreCommit({
   const git = makeGit(cwd, { allowFail: true });
   const main = mainOverride || detectMainBranch(cwd);
   const isRelease = RELEASE_ENV.test(String(env?.STRICT_GIT_REPO_RELEASE ?? ""));
+
+  const sensitive = stagedSensitiveFiles(git);
+  if (sensitive.length > 0) {
+    return blocked(
+      "sensitive-files",
+      `strict-git-repo [pre-commit]: refusing to commit sensitive file(s): ${sensitive.join(", ")}\n`
+        + `Next step: run \`git restore --staged ${sensitive[0]}\`, add it to .gitignore, or rename test fixtures to *.example / *.sample.`,
+    );
+  }
 
   const head = git(["rev-parse", "--verify", "--quiet", "HEAD"]);
   if (head.status !== 0) return { ok: true, exitCode: 0 };
