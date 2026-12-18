@@ -14,7 +14,7 @@
 npx strict-git-repo doctor
 ```
 
-[Quick check](#check) · [Why not husky?](#comparison) · [Quick setup](#setup) · [Commands](#commands) · [Agent Skill](#agent-skill) · [简体中文](README.zh-CN.md)
+[Quick check](#check) · [Why not husky?](#comparison) · [Quick setup](#setup) · [Commands](#commands) · [Agent support](#agent-support) · [Agent Skill](#agent-skill) · [简体中文](README.zh-CN.md)
 
 </div>
 
@@ -37,7 +37,8 @@ Coding agents forget `AGENTS.md` halfway through a long session, bump `package.j
 | --- | --- | --- |
 | Direct commits on `main` | `AGENTS.md` gets ignored over long chats | Local `pre-commit` + `PreToolUse` block it and print `git switch -c ...` |
 | Version edits in feature commits | `commitlint` and Rulesets don't diff JSON/TOML fields | Allows dependency edits while locking `version` to `release` |
-| Skipping hooks via `--no-verify` / `HUSKY=0` | Local Git hooks never run | Claude Code `PreToolUse` stops the command before Git runs |
+| Skipping hooks via `--no-verify` / `HUSKY=0` | Local Git hooks never run | Claude Code / Codex CLI / Cursor native command hooks stop the command before Git runs |
+| Committing `.env` or private key files | Requires extra secret scanners or `.gitignore` discipline | Zero-config filename guard blocks `.env` / `.env.*` and private keys (`id_rsa`, `id_ed25519`, `*.pem`, `*.key`, `*.p12`, `*.pfx`) across `pre-commit`, `check`, and `doctor` (allows deletions, `.env.example`/`.sample`/`.template`/`.dist`/`.defaults`, and `*.pub`/`*.crt`/`*.cer`) |
 | Private solo repo on GitHub Free | Server-side Rulesets aren't available | Works offline with local + agent checks; `doctor` reports GitHub status honestly |
 
 <a id="setup"></a>
@@ -53,12 +54,13 @@ npx strict-git-repo init ./my-app
 
 ![Solo AI Git workflow: 3-layer checks and atomic release](docs/assets/workflow-guardrails.svg)
 
-`init` sets up four GitHub Flow rules. Whenever a command is blocked, it prints a `Next step:` line so the agent can fix it and retry:
+`init` sets up five GitHub Flow & safety rules. Whenever a command is blocked, it prints a `Next step:` line so the agent can fix it and retry:
 
 1. No direct commits on `main`. Branch first; local hooks block direct commits and force pushes to `main`.
 2. Short-lived branches (`feat/*`, `fix/*`, `docs/*`, `chore/*`, `refactor/*`), merged back when done.
 3. Conventional Commits (`<type>(<scope>): <summary>`) for commits and PR titles.
 4. Version fields (`VERSION`, `package.json`, `package-lock.json`, `pyproject.toml`, `Cargo.toml`) and `v*` tags only change via `release`. Hook bypasses (`--no-verify`, `HUSKY=0`, `core.hooksPath`) are blocked.
+5. No `.env` or private key commits: `.env` / `.env.*` and private key filenames (`id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`, `*.pem`, `*.key`, `*.p12`, `*.pfx`) are blocked across `pre-commit`, `check`, and `doctor`, while deletions and template/public files (`.env.example`/`.sample`/`.template`/`.dist`/`.defaults`, `*.pub`/`*.crt`/`*.cer`, `*.example`/`.sample`/`.template`) are allowed.
 
 <details>
 <summary><strong>Files written by <code>init</code> (idempotent; preview with <code>--dry-run</code>)</strong></summary>
@@ -136,7 +138,7 @@ The skill lives in [`skills/strict-git-repo/SKILL.md`](skills/strict-git-repo/SK
 > - Version tracking covers `json`, `toml` (`pyproject.toml` / `Cargo.toml`), and `plain` (`VERSION`, `skills/*/VERSION`).
 > - Requires Node 18+ and Git (`gh` is optional for the remote section of `doctor`). `release` never pushes; inspect the commit and tag, then push when ready.
 > - Versions are three-part `MAJOR.MINOR.PATCH`. Pre-release or build suffixes are not accepted in version fields, and `agent-guard` blocks manually creating or moving `v*` tags (including pre-release names) so releases always go through `release`.
-> - The Claude Code `PreToolUse` guard evaluates `git` commands after unwrapping `env -S`/`--split-string`, sub-shells, `$(...)`/backticks, `eval`, and Git config/alias overrides (`GIT_CONFIG_*`, `-c alias.*`, `--config-env=alias.*`), and blocks `git push` deletes of the main branch. It is a heuristic, not a full shell parser.
+> - The agent command guard (`agent-guard` for Claude Code, Codex CLI, and Cursor) evaluates `git` commands after unwrapping `env -S`/`--split-string`, sub-shells, `$(...)`/backticks, `eval`, and Git config/alias overrides (`GIT_CONFIG_*`, `-c alias.*`, `--config-env=alias.*`), and blocks `git push` deletes of the main branch. It is a heuristic, not a full shell parser.
 > - If the guard cannot read or parse its stdin payload, or hits an internal error, it fails open (`exit 0`) so an agent terminal is never wedged; a malformed command can therefore slip through.
 
 ## License
