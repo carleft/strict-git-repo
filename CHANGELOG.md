@@ -2,6 +2,12 @@
 
 <!-- releases -->
 
+## v0.5.1 (2026-12-18)
+
+### Fixes
+
+- **ci**: run tests with node auto-discovery on Node 24 (`e47977f`)
+
 ## v0.5.0 (2026-12-18)
 
 ### Features
