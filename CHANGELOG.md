@@ -2,6 +2,21 @@
 
 <!-- releases -->
 
+## v0.5.0 (2026-12-18)
+
+### Features
+
+- add Codex/Cursor hook adapters and sensitive file guardrail (`d5ae314`)
+
+### Fixes
+
+- **check**: diff sensitive files against first parent only on merge commits (`d5a9d44`)
+
+### Other
+
+- sync README with multi-agent guard and sensitive file rules (#10) (`b21af0c`)
+- migrate test suite from run.sh to node:test (`ce86b20`)
+
 ## v0.4.6 (2026-12-17)
 
 ### Fixes
