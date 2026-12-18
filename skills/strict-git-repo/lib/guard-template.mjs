@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 export const AGENTS_BEGIN = "<!-- strict-git-repo:begin -->";
 export const AGENTS_END = "<!-- strict-git-repo:end -->";
 const HOOK_NAMES = new Set(["pre-commit", "commit-msg", "pre-push", "agent-guard"]);
-const GUARD_COMMAND = '"$CLAUDE_PROJECT_DIR/.githooks/strict-git-repo-agent-guard"';
+const CLAUDE_GUARD_COMMAND = '"$CLAUDE_PROJECT_DIR/.githooks/strict-git-repo-agent-guard"';
+const CODEX_GUARD_COMMAND = "sh -c 'exec \"$(git rev-parse --show-toplevel)/.githooks/strict-git-repo-agent-guard\"'";
+const CURSOR_GUARD_COMMAND = ".githooks/strict-git-repo-agent-guard";
 
 function packageVersion() {
   try {
@@ -74,31 +76,35 @@ function assertObject(value, message) {
   }
 }
 
-export function renderClaudeSettings(existingContent = null) {
-  let settings = {};
-  if (existingContent != null && existingContent !== "") {
-    try {
-      settings = JSON.parse(existingContent);
-    } catch (error) {
-      throw new Error(`invalid .claude/settings.json: ${error.message}`);
-    }
-    assertObject(settings, "invalid .claude/settings.json: expected a JSON object");
+function parseJsonObject(existingContent, label) {
+  if (existingContent == null || existingContent === "") return {};
+  let parsed;
+  try {
+    parsed = JSON.parse(existingContent);
+  } catch (error) {
+    throw new Error(`invalid ${label}: ${error.message}`);
   }
+  assertObject(parsed, `invalid ${label}: expected a JSON object`);
+  return parsed;
+}
+
+function mergePreToolUseHooks(existingContent, label, command) {
+  const settings = parseJsonObject(existingContent, label);
 
   if (!Object.prototype.hasOwnProperty.call(settings, "hooks")) {
     settings.hooks = {};
   }
-  assertObject(settings.hooks, "invalid .claude/settings.json: hooks must be an object");
+  assertObject(settings.hooks, `invalid ${label}: hooks must be an object`);
   if (!Object.prototype.hasOwnProperty.call(settings.hooks, "PreToolUse")) {
     settings.hooks.PreToolUse = [];
   }
   if (!Array.isArray(settings.hooks.PreToolUse)) {
-    throw new Error("invalid .claude/settings.json: hooks.PreToolUse must be an array");
+    throw new Error(`invalid ${label}: hooks.PreToolUse must be an array`);
   }
 
   const canonicalHook = {
     type: "command",
-    command: GUARD_COMMAND,
+    command,
     timeout: 10,
   };
   const entries = [];
@@ -131,6 +137,53 @@ export function renderClaudeSettings(existingContent = null) {
   }
   settings.hooks.PreToolUse = entries;
   return `${JSON.stringify(settings, null, 2)}\n`;
+}
+
+export function renderClaudeSettings(existingContent = null) {
+  return mergePreToolUseHooks(existingContent, ".claude/settings.json", CLAUDE_GUARD_COMMAND);
+}
+
+export function renderCodexHooks(existingContent = null) {
+  return mergePreToolUseHooks(existingContent, ".codex/hooks.json", CODEX_GUARD_COMMAND);
+}
+
+export function renderCursorHooks(existingContent = null) {
+  const label = ".cursor/hooks.json";
+  const config = parseJsonObject(existingContent, label);
+  if (!Object.prototype.hasOwnProperty.call(config, "version")) {
+    config.version = 1;
+  }
+  if (!Object.prototype.hasOwnProperty.call(config, "hooks")) {
+    config.hooks = {};
+  }
+  assertObject(config.hooks, `invalid ${label}: hooks must be an object`);
+  if (!Object.prototype.hasOwnProperty.call(config.hooks, "beforeShellExecution")) {
+    config.hooks.beforeShellExecution = [];
+  }
+  if (!Array.isArray(config.hooks.beforeShellExecution)) {
+    throw new Error(`invalid ${label}: hooks.beforeShellExecution must be an array`);
+  }
+
+  const canonical = {
+    command: CURSOR_GUARD_COMMAND,
+    timeout: 10,
+  };
+  const entries = [];
+  let seen = false;
+  for (const entry of config.hooks.beforeShellExecution) {
+    if (entry && typeof entry === "object" && !Array.isArray(entry) && isGuardCommand(entry.command)) {
+      if (seen) continue;
+      seen = true;
+      entries.push({ ...entry, ...canonical });
+      continue;
+    }
+    entries.push(entry);
+  }
+  if (!seen) {
+    entries.push(canonical);
+  }
+  config.hooks.beforeShellExecution = entries;
+  return `${JSON.stringify(config, null, 2)}\n`;
 }
 
 export function renderCiWorkflow({ branch = "main" } = {}) {

@@ -382,4 +382,79 @@ describe('init scaffold and self-hosted shims', () => {
     assert.match(guardBlock.output, /Next step:/);
     assert.doesNotMatch(guardBlock.output, /unexpected fallback/);
   });
+
+  it('merges .codex/hooks.json and .cursor/hooks.json and shares the agent guard shim', (t) => {
+    const work = createTempWork(t);
+
+    const codexDir = newGitRepo(path.join(work, 'init-codex'));
+    mkdirSync(path.join(codexDir, '.codex'), { recursive: true });
+    writeFileSync(
+      path.join(codexDir, '.codex/hooks.json'),
+      JSON.stringify(
+        {
+          hooks: {
+            PreToolUse: [{ matcher: 'Write', hooks: [{ type: 'command', command: 'echo codex-kept' }] }],
+          },
+        },
+        null,
+        2
+      ) + '\n'
+    );
+    assert.equal(runCli(codexDir, ['init', '--yes', '--codex-hooks']).status, 0);
+    assert.equal(isExecutable(path.join(codexDir, '.githooks/strict-git-repo-agent-guard')), true);
+    const codexCfg = JSON.parse(readFileSync(path.join(codexDir, '.codex/hooks.json'), 'utf8'));
+    assert.equal(codexCfg.hooks.PreToolUse[0].hooks[0].command, 'echo codex-kept');
+    const codexGuardEntry = codexCfg.hooks.PreToolUse.find((e) => e.matcher === 'Bash');
+    assert.ok(codexGuardEntry);
+    assert.equal(codexGuardEntry.hooks[0].type, 'command');
+    assert.equal(codexGuardEntry.hooks[0].timeout, 10);
+    assert.match(codexGuardEntry.hooks[0].command, /git rev-parse --show-toplevel/);
+
+    const codexDoc = doctorJson(codexDir, ['--offline']);
+    assert.equal(findCheck(codexDoc.report, 'agentToolGuard')?.status, 'PASS');
+    assert.match(findCheck(codexDoc.report, 'agentToolGuard')?.detail || '', /Codex/);
+
+    const cursorDir = newGitRepo(path.join(work, 'init-cursor'));
+    mkdirSync(path.join(cursorDir, '.cursor'), { recursive: true });
+    writeFileSync(
+      path.join(cursorDir, '.cursor/hooks.json'),
+      JSON.stringify(
+        {
+          version: 1,
+          hooks: {
+            beforeShellExecution: [{ command: 'echo cursor-kept' }],
+          },
+        },
+        null,
+        2
+      ) + '\n'
+    );
+    assert.equal(runCli(cursorDir, ['init', '--yes', '--cursor-hooks']).status, 0);
+    assert.equal(isExecutable(path.join(cursorDir, '.githooks/strict-git-repo-agent-guard')), true);
+    const cursorCfg = JSON.parse(readFileSync(path.join(cursorDir, '.cursor/hooks.json'), 'utf8'));
+    assert.equal(cursorCfg.version, 1);
+    assert.equal(cursorCfg.hooks.beforeShellExecution[0].command, 'echo cursor-kept');
+    assert.deepEqual(cursorCfg.hooks.beforeShellExecution[1], {
+      command: '.githooks/strict-git-repo-agent-guard',
+      timeout: 10,
+    });
+    const cursorDoc = doctorJson(cursorDir, ['--offline']);
+    assert.equal(findCheck(cursorDoc.report, 'agentToolGuard')?.status, 'PASS');
+    assert.match(findCheck(cursorDoc.report, 'agentToolGuard')?.detail || '', /Cursor/);
+
+    const allDir = newGitRepo(path.join(work, 'init-all-agents'));
+    assert.equal(runCli(allDir, ['init', '--yes', '--claude-hooks', '--codex-hooks', '--cursor-hooks']).status, 0);
+    const allDoc = doctorJson(allDir, ['--offline']);
+    const allGuard = findCheck(allDoc.report, 'agentToolGuard');
+    assert.equal(allGuard?.status, 'PASS');
+    assert.match(allGuard?.detail || '', /Claude Code, Codex, Cursor/);
+
+    const badCursor = newGitRepo(path.join(work, 'init-bad-cursor'));
+    mkdirSync(path.join(badCursor, '.cursor'), { recursive: true });
+    writeFileSync(path.join(badCursor, '.cursor/hooks.json'), '{');
+    const badRes = runCli(badCursor, ['init', '--yes', '--cursor-hooks']);
+    assert.equal(badRes.status, 1);
+    assert.match(badRes.output, /invalid \.cursor\/hooks\.json/);
+    assert.equal(readFileSync(path.join(badCursor, '.cursor/hooks.json'), 'utf8'), '{');
+  });
 });

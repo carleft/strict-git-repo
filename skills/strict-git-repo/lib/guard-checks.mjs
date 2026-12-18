@@ -5,6 +5,7 @@ import {
   makeGit,
   parseNameStatus,
 } from "./git.mjs";
+import { isSensitiveFile } from "./sensitive-files.mjs";
 import {
   compareVersions,
   isVersion,
@@ -639,6 +640,20 @@ export function runChecks({
   // >>> strict-git-repo check:version-release-only
   let released = null;
   for (const commit of commits) {
+    const parents = parentsOf(git, commit);
+    const parentList = parents.length > 0 ? parents : [null];
+    const seenSensitive = new Set();
+    for (const parent of parentList) {
+      const diff = diffAgainstParent(git, commit, parent);
+      if (diff.error) continue;
+      for (const entry of diff.entries) {
+        if (entry.status === "D") continue;
+        if (isSensitiveFile(entry.file) && !seenSensitive.has(entry.file)) {
+          seenSensitive.add(entry.file);
+          add("sensitive-files", `${commit.slice(0, 7)} adds or modifies sensitive file: ${entry.file}`, commit);
+        }
+      }
+    }
     const change = checkCommitVersionChange(cwd, commit);
     for (const issue of change.issues) add(issue.rule, issue.message, commit);
     const subject = git(["log", "-1", "--format=%s", commit], { allowFail: true }).stdout.trim();

@@ -721,10 +721,12 @@ export function runAgentGuard({ stdinText, cwd, mainBranch } = {}) {
   if (!payload || typeof payload !== "object") {
     return { exitCode: 0, decision: { allow: true } };
   }
-  if (payload.tool_name !== undefined && payload.tool_name !== "Bash") {
+  const isNativePreToolUse = payload.tool_name !== undefined || payload.tool_input !== undefined;
+  const isCursor = !isNativePreToolUse && typeof payload.command === "string";
+  if (isNativePreToolUse && payload.tool_name !== undefined && payload.tool_name !== "Bash") {
     return { exitCode: 0, decision: { allow: true } };
   }
-  const command = payload.tool_input?.command;
+  const command = isCursor ? payload.command : payload.tool_input?.command;
   if (typeof command !== "string" || command.trim() === "") {
     return { exitCode: 0, decision: { allow: true } };
   }
@@ -741,9 +743,16 @@ export function runAgentGuard({ stdinText, cwd, mainBranch } = {}) {
     return { exitCode: 0, decision: { allow: true } };
   }
   if (!decision.allow) {
-    process.stderr.write(
-      `strict-git-repo [${decision.rule}]: ${decision.reason}\nNext step: ${decision.recovery}\n`,
-    );
+    const message = `strict-git-repo [${decision.rule}]: ${decision.reason}\nNext step: ${decision.recovery}`;
+    if (isCursor) {
+      process.stdout.write(`${JSON.stringify({
+        permission: "deny",
+        user_message: message,
+        agent_message: message,
+      })}\n`);
+    } else {
+      process.stderr.write(`${message}\n`);
+    }
     return { exitCode: 2, decision };
   }
   return { exitCode: 0, decision };

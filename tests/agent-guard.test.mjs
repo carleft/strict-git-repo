@@ -94,4 +94,51 @@ describe('agent-guard hook', () => {
     assert.equal(nonGit.status, 0);
     assert.equal(nonGit.output, '');
   });
+
+  it('supports Codex PreToolUse (from subdir) and Cursor beforeShellExecution JSON protocol', (t) => {
+    const work = createTempWork(t);
+    const dir = newGitRepo(path.join(work, 'multi-agent-guard'));
+    assert.equal(runCli(dir, ['init', '--yes', '--codex-hooks', '--cursor-hooks', '--no-commit']).status, 0);
+    writeFileSync(path.join(dir, 'README'), 'seed\n');
+    git(dir, ['add', 'README']);
+    assert.equal(git(dir, ['commit', '-m', 'feat: bootstrap']).status, 0);
+    assert.equal(git(dir, ['switch', '-q', '-c', 'feat/multi']).status, 0);
+
+    const subdir = path.join(dir, 'packages/app');
+    mkdirSync(subdir, { recursive: true });
+    const shim = path.join(dir, '.githooks/strict-git-repo-agent-guard');
+
+    const codexBlock = run(shim, [], {
+      cwd: subdir,
+      input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git commit --no-verify' }, cwd: subdir }),
+    });
+    assert.equal(codexBlock.status, 2);
+    assert.match(codexBlock.stderr, /--no-verify/);
+    assert.match(codexBlock.stderr, /Next step:/);
+
+    const codexAllow = run(shim, [], {
+      cwd: subdir,
+      input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git status' }, cwd: subdir }),
+    });
+    assert.equal(codexAllow.status, 0);
+    assert.equal(codexAllow.output, '');
+
+    const cursorBlock = run(shim, [], {
+      cwd: dir,
+      input: JSON.stringify({ command: 'git push --force origin main', cwd: dir }),
+    });
+    assert.equal(cursorBlock.status, 2);
+    assert.equal(cursorBlock.stderr, '');
+    const cursorJson = JSON.parse(cursorBlock.stdout);
+    assert.equal(cursorJson.permission, 'deny');
+    assert.match(cursorJson.user_message, /Force-push to 'main'/);
+    assert.match(cursorJson.agent_message, /Next step:/);
+
+    const cursorAllow = run(shim, [], {
+      cwd: dir,
+      input: JSON.stringify({ command: 'git status', cwd: dir }),
+    });
+    assert.equal(cursorAllow.status, 0);
+    assert.equal(cursorAllow.output, '');
+  });
 });

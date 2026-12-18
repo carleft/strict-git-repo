@@ -33,8 +33,10 @@ function initialCommitFiles(cwd, items) {
   const top = gitAt(cwd, ["rev-parse", "--show-toplevel"], { allowFail: true });
   const root = top.status === 0 && top.stdout.trim() ? top.stdout.trim() : cwd;
   const files = ["AGENTS.md", ".githooks"];
-  if (items.agentToolGuard?.status === "PASS" && existsSync(path.join(root, ".claude/settings.json"))) {
-    files.push(".claude/settings.json");
+  if (items.agentToolGuard?.status === "PASS") {
+    for (const hookFile of [".claude/settings.json", ".codex/hooks.json", ".cursor/hooks.json"]) {
+      if (existsSync(path.join(root, hookFile))) files.push(hookFile);
+    }
   }
   if (existsSync(path.join(root, ".github/workflows/git-guard.yml"))) {
     files.push(".github/workflows/git-guard.yml");
@@ -50,6 +52,14 @@ function nextStep(checks, { cwd = process.cwd(), hasCommits = true, hasIdentity 
     return "run `npx strict-git-repo init` to set up solo Git workflow guardrails.";
   }
   if (items.agentToolGuard?.status === "MISS") {
+    const detail = items.agentToolGuard.detail || "";
+    const flags = detail.match(/--(?:claude|codex|cursor)-hooks/g);
+    if (flags && flags.length === 1 && flags[0] === "--claude-hooks") {
+      return "run `npx strict-git-repo init --claude-hooks` to add Claude Code Bash hooks.";
+    }
+    if (flags && flags.length > 0) {
+      return `run \`npx strict-git-repo init ${flags.join(" ")}\` to add agent tool hooks.`;
+    }
     return "run `npx strict-git-repo init --claude-hooks` to add Claude Code Bash hooks.";
   }
   if (!hasCommits) {
@@ -72,6 +82,9 @@ function nextStep(checks, { cwd = process.cwd(), hasCommits = true, hasIdentity 
     if (olderLegacyWarning) {
       return "local guardrails are active; older history issues will age out over time.";
     }
+  }
+  if (items.sensitiveFiles?.status === "FAIL") {
+    return "remove tracked .env / private key files from Git (`git rm --cached <file>`) and add them to .gitignore.";
   }
   if (items.versionHygiene?.status === "FAIL") {
     return "stop hand-editing version fields; use `npx strict-git-repo release` for version bumps.";

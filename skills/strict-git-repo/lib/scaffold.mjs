@@ -14,6 +14,8 @@ import {
   AGENTS_END,
   renderAgentsBlock,
   renderClaudeSettings,
+  renderCodexHooks,
+  renderCursorHooks,
   renderCiWorkflow,
   renderHookShim,
 } from "./guard-template.mjs";
@@ -183,18 +185,12 @@ function planAgents(target, branch, force) {
   return { path: relative, status: content === existing.content ? "unchanged" : "update", content };
 }
 
-function planSettings(target) {
-  const relative = ".claude/settings.json";
+function planJsonHookFile(target, relative, render) {
   const existing = inspectExisting(path.join(target, relative));
   if (existing.kind === "special") {
     throw new Error(`${relative} is not a regular file; remove it and retry`);
   }
-  let content;
-  try {
-    content = renderClaudeSettings(existing.kind === "file" ? existing.content : null);
-  } catch (error) {
-    throw new Error(error.message);
-  }
+  const content = render(existing.kind === "file" ? existing.content : null);
   if (existing.kind === "missing") return { path: relative, status: "new", content };
   return { path: relative, status: existing.content === content ? "unchanged" : "update", content };
 }
@@ -268,6 +264,8 @@ export function planInit({
   target,
   branch,
   claudeHooks = false,
+  codexHooks = false,
+  cursorHooks = false,
   githubCi = false,
   force = false,
   commit = true,
@@ -298,14 +296,22 @@ export function planInit({
       { force: replace, mode: HOOK_MODE, managed: isManagedHook },
     )),
   );
-  if (claudeHooks === true) {
+  if (claudeHooks === true || codexHooks === true || cursorHooks === true) {
     actions.push(planTextFile(
       pre.target,
       ".githooks/strict-git-repo-agent-guard",
       renderHookShim("agent-guard"),
       { force: replace, mode: HOOK_MODE, managed: isManagedHook },
     ));
-    actions.push(planSettings(pre.target));
+  }
+  if (claudeHooks === true) {
+    actions.push(planJsonHookFile(pre.target, ".claude/settings.json", renderClaudeSettings));
+  }
+  if (codexHooks === true) {
+    actions.push(planJsonHookFile(pre.target, ".codex/hooks.json", renderCodexHooks));
+  }
+  if (cursorHooks === true) {
+    actions.push(planJsonHookFile(pre.target, ".cursor/hooks.json", renderCursorHooks));
   }
   if (githubCi === true) {
     actions.push(planTextFile(
@@ -322,6 +328,8 @@ export function planInit({
     target: pre.target,
     branch: resolvedBranch,
     claudeHooks: claudeHooks === true,
+    codexHooks: codexHooks === true,
+    cursorHooks: cursorHooks === true,
     githubCi: githubCi === true,
     actions,
     conflicts: actions.filter((action) => action.status === "conflict").map((action) => action.path),

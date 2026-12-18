@@ -79,6 +79,22 @@ describe('doctor', () => {
       'run `npx strict-git-repo init --claude-hooks` to add Claude Code Bash hooks.'
     );
 
+    const codexHintDir = newGitRepo(path.join(work, 'doctor-codex-hint'));
+    runCli(codexHintDir, ['init', '--yes']);
+    mkdirSync(path.join(codexHintDir, '.codex'), { recursive: true });
+    const codexHint = doctorJson(codexHintDir, ['--offline']);
+    assert.equal(findCheck(codexHint.report, 'agentToolGuard')?.status, 'MISS');
+    assert.match(findCheck(codexHint.report, 'agentToolGuard')?.detail || '', /--codex-hooks/);
+    assert.match(codexHint.report.nextStep, /init --codex-hooks/);
+
+    const cursorHintDir = newGitRepo(path.join(work, 'doctor-cursor-hint'));
+    runCli(cursorHintDir, ['init', '--yes']);
+    mkdirSync(path.join(cursorHintDir, '.cursor'), { recursive: true });
+    const cursorHint = doctorJson(cursorHintDir, ['--offline']);
+    assert.equal(findCheck(cursorHint.report, 'agentToolGuard')?.status, 'MISS');
+    assert.match(findCheck(cursorHint.report, 'agentToolGuard')?.detail || '', /--cursor-hooks/);
+    assert.match(cursorHint.report.nextStep, /init --cursor-hooks/);
+
     const notGit = path.join(work, 'not-a-repo');
     mkdirSync(notGit, { recursive: true });
     const ngJson = runCli(notGit, ['doctor', '--json']);

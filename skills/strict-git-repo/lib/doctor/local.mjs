@@ -1,11 +1,13 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { makeGit } from "../git.mjs";
+import { isSensitiveFile } from "../sensitive-files.mjs";
 
 const LABELS = {
   agentInstructions: "agent instructions",
   localHooks: "local git hooks",
   agentToolGuard: "agent tool guard",
+  sensitiveFiles: "sensitive files",
 };
 
 const HOOKS = ["pre-commit", "commit-msg", "pre-push"];
@@ -163,6 +165,14 @@ function commandText(hook) {
   return "";
 }
 
+function isGitGuardCommand(commands) {
+  if (/strict-git-repo/.test(commands)) return "strict-git-repo";
+  if (/\bgit\b/.test(commands) && /--no-verify|\bpush\b|\bcommit\b|hooksPath|HUSKY|LEFTHOOK/.test(commands)) {
+    return "git";
+  }
+  return null;
+}
+
 function bashGuard(settings) {
   const entries = settings?.hooks?.PreToolUse;
   const list = Array.isArray(entries) ? entries : [];
@@ -170,13 +180,17 @@ function bashGuard(settings) {
     const matcher = String(entry?.matcher ?? "");
     if (!/\bBash\b/.test(matcher)) continue;
     const hooks = Array.isArray(entry?.hooks) ? entry.hooks : [];
-    const commands = hooks.map(commandText).join("\n");
-    if (/strict-git-repo/.test(commands)) return "strict-git-repo";
-    if (/\bgit\b/.test(commands) && /--no-verify|\bpush\b|\bcommit\b|hooksPath|HUSKY|LEFTHOOK/.test(commands)) {
-      return "git";
-    }
+    const kind = isGitGuardCommand(hooks.map(commandText).join("\n"));
+    if (kind) return kind;
   }
   return null;
+}
+
+function cursorGuard(settings) {
+  const entries = settings?.hooks?.beforeShellExecution;
+  const list = Array.isArray(entries) ? entries : [];
+  const commands = list.map(commandText).join("\n");
+  return isGitGuardCommand(commands);
 }
 
 function readSettings(file) {
@@ -188,29 +202,89 @@ function readSettings(file) {
   }
 }
 
-function agentToolGuard(root) {
-  const files = [".claude/settings.json", ".claude/settings.local.json"];
+function inspectAgentTarget(root, { name, files, inspector, detected, flag, missingDetail }) {
   let invalid = null;
-  for (const name of files) {
-    const loaded = readSettings(path.join(root, name));
+  for (const relPath of files) {
+    const loaded = readSettings(path.join(root, relPath));
     if (loaded.invalid) {
-      invalid = invalid || `${name} is invalid JSON`;
+      invalid = invalid || `${relPath} is invalid JSON`;
       continue;
     }
     if (loaded.missing) continue;
-    const guard = bashGuard(loaded.settings);
-    if (guard === "strict-git-repo") {
-      return check("agentToolGuard", "PASS", "PreToolUse Bash hook calls strict-git-repo");
-    }
-    if (guard === "git") {
-      return check("agentToolGuard", "PASS", "PreToolUse Bash hook guards git commands");
-    }
+    const guard = inspector(loaded.settings);
+    if (guard) return { name, active: guard, detected: true, flag, invalid: null, missingDetail };
   }
+  return { name, active: null, detected, flag, invalid, missingDetail };
+}
+
+function agentToolGuard(root) {
+  const targets = [
+    inspectAgentTarget(root, {
+      name: "Claude Code",
+      files: [".claude/settings.json", ".claude/settings.local.json"],
+      inspector: bashGuard,
+      detected: existsSync(path.join(root, ".claude")) || existsSync(path.join(root, "CLAUDE.md")),
+      flag: "--claude-hooks",
+      missingDetail: "no PreToolUse hook in .claude/settings.json; run init --claude-hooks",
+    }),
+    inspectAgentTarget(root, {
+      name: "Codex",
+      files: [".codex/hooks.json"],
+      inspector: bashGuard,
+      detected: existsSync(path.join(root, ".codex")),
+      flag: "--codex-hooks",
+      missingDetail: "no PreToolUse hook in .codex/hooks.json; run init --codex-hooks",
+    }),
+    inspectAgentTarget(root, {
+      name: "Cursor",
+      files: [".cursor/hooks.json"],
+      inspector: cursorGuard,
+      detected: existsSync(path.join(root, ".cursor")) || existsSync(path.join(root, ".cursorrules")),
+      flag: "--cursor-hooks",
+      missingDetail: "no beforeShellExecution hook in .cursor/hooks.json; run init --cursor-hooks",
+    }),
+  ];
+
+  const active = targets.filter((t) => t.active);
+  const missingDetected = targets.filter((t) => !t.active && t.detected);
+  const invalid = targets.map((t) => t.invalid).find(Boolean) || null;
+
+  if (active.length > 0) {
+    const names = active.map((t) => t.name).join(", ");
+    const kind = active.some((t) => t.active === "strict-git-repo")
+      ? "calls strict-git-repo"
+      : "guards git commands";
+    const missingHints = missingDetected
+      .map((t) => t.invalid || `detected ${t.name} without hook (run init ${t.flag})`);
+    const suffix = missingHints.length > 0 ? `; ${missingHints.join("; ")}` : "";
+    return check("agentToolGuard", "PASS", `active for ${names} (${kind})${suffix}`);
+  }
+
   if (invalid) return check("agentToolGuard", "MISS", invalid);
-  if (existsSync(path.join(root, ".claude")) || existsSync(path.join(root, "CLAUDE.md"))) {
-    return check("agentToolGuard", "MISS", "no PreToolUse hook in .claude/settings.json; run init --claude-hooks");
+  if (missingDetected.length === 1) {
+    return check("agentToolGuard", "MISS", missingDetected[0].missingDetail);
   }
-  return check("agentToolGuard", "INFO", "optional; pass --claude-hooks if you use Claude Code");
+  if (missingDetected.length > 1) {
+    const names = missingDetected.map((t) => t.name).join(", ");
+    const flags = missingDetected.map((t) => t.flag).join(" ");
+    return check("agentToolGuard", "MISS", `missing agent hooks for ${names}; run init ${flags}`);
+  }
+  return check("agentToolGuard", "INFO", "optional; pass --claude-hooks, --codex-hooks, or --cursor-hooks");
+}
+
+function sensitiveFiles(root) {
+  const git = makeGit(root, { allowFail: true });
+  const listed = git(["ls-files", "-z"]);
+  if (listed.status !== 0) {
+    return check("sensitiveFiles", "INFO", "cannot list tracked files");
+  }
+  const hits = listed.stdout.split("\0").filter((file) => file && isSensitiveFile(file));
+  if (hits.length === 0) {
+    return check("sensitiveFiles", "PASS", "no tracked .env or private key files");
+  }
+  const shown = hits.slice(0, 5).join(", ");
+  const suffix = hits.length > 5 ? ` and ${hits.length - 5} more` : "";
+  return check("sensitiveFiles", "FAIL", `tracked sensitive file(s): ${shown}${suffix}`);
 }
 
 export function auditLocal({ cwd = process.cwd() } = {}) {
@@ -223,6 +297,7 @@ export function auditLocal({ cwd = process.cwd() } = {}) {
         agentInstructions(root),
         localHooks(root),
         agentToolGuard(root),
+        sensitiveFiles(root),
       ],
     };
   } catch (error) {
