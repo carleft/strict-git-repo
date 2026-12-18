@@ -641,15 +641,11 @@ export function runChecks({
   let released = null;
   for (const commit of commits) {
     const parents = parentsOf(git, commit);
-    const parentList = parents.length > 0 ? parents : [null];
-    const seenSensitive = new Set();
-    for (const parent of parentList) {
-      const diff = diffAgainstParent(git, commit, parent);
-      if (diff.error) continue;
+    const diff = diffAgainstParent(git, commit, parents[0] ?? null);
+    if (!diff.error) {
       for (const entry of diff.entries) {
         if (entry.status === "D") continue;
-        if (isSensitiveFile(entry.file) && !seenSensitive.has(entry.file)) {
-          seenSensitive.add(entry.file);
+        if (isSensitiveFile(entry.file)) {
           add("sensitive-files", `${commit.slice(0, 7)} adds or modifies sensitive file: ${entry.file}`, commit);
         }
       }

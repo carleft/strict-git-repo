@@ -129,4 +129,26 @@ describe('sensitive-files guardrail', () => {
     const cleanAgain = doctorJson(dir, ['--offline']);
     assert.equal(findCheck(cleanAgain.report, 'sensitiveFiles')?.status, 'PASS');
   });
+
+  it('does not blame a merge commit for a pre-existing sensitive file on first parent', (t) => {
+    const work = createTempWork(t);
+    const dir = newGitRepo(path.join(work, 'merge-preexisting-env'));
+    writeFileSync(path.join(dir, 'README.md'), 'seed\n');
+    git(dir, ['add', 'README.md']);
+    qcommit(dir, 'docs: seed');
+
+    git(dir, ['switch', '-q', '-c', 'feat/clean']);
+    writeFileSync(path.join(dir, '.env'), 'LEGACY=1\n');
+    git(dir, ['add', '.env']);
+    qcommit(dir, 'chore: legacy env');
+
+    git(dir, ['switch', '-q', 'main']);
+    writeFileSync(path.join(dir, 'main.txt'), 'm1\n');
+    git(dir, ['add', 'main.txt']);
+    qcommit(dir, 'docs: update main');
+
+    git(dir, ['switch', '-q', 'feat/clean']);
+    git(dir, ['merge', '--no-ff', 'main', '-qm', "Merge branch 'main'"]);
+    assert.equal(runCli(dir, ['check', '--base', 'HEAD~1']).status, 0);
+  });
 });
