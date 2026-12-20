@@ -2,6 +2,12 @@
 
 <!-- releases -->
 
+## v0.5.2 (2026-12-20)
+
+### Other
+
+- **license**: adopt MITNC-1.0 (`94fc73f`)
+
 ## v0.5.1 (2026-12-18)
 
 ### Fixes
